@@ -17,6 +17,22 @@ const ROOT_ASSETS = [
   'sw.js',
 ];
 
+const V2_OWNER_ASSETS = [
+  "financial-intelligence.html",
+  "financial-intelligence.css",
+  "financial-intelligence.js",
+  "financial-entry.js",
+  "financial-money-format.js",
+  "financial-navigation-boot.js",
+  "financial-navigation.js",
+  "financial-pupm-trend.js",
+  "financial-pupm.js",
+  "renewal-ai-analytics.html",
+  "renewal-ai-dashboard.css",
+  "renewal-ai-dashboard.js",
+  "renewal-ai-navigation.js"
+];
+
 function isWithin(parent, candidate) {
   const relative = path.relative(parent, candidate);
   return relative !== '' && !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative);
@@ -27,7 +43,7 @@ async function requireRegularFile(file) {
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Expected a regular, non-symlink asset: ${file}`);
 }
 
-export async function buildPreviewAssets({ root = ROOT, output } = {}) {
+export async function buildPreviewAssets({ root = ROOT, output, ownerV2 = false } = {}) {
   const sourceRoot = path.resolve(root);
   const outputDir = path.resolve(output ?? await mkdtemp(path.join(os.tmpdir(), 'sst-preview-us-assets-')));
   if (![os.tmpdir(), '/private/tmp'].some((parent) => isWithin(parent, outputDir))) {
@@ -41,7 +57,7 @@ export async function buildPreviewAssets({ root = ROOT, output } = {}) {
   if (slugs.some((slug) => typeof slug !== 'string' || !/^[a-z0-9-]+$/.test(slug))) {
     throw new Error('Guide index contains an unsafe slug.');
   }
-  const allowlist = [...ROOT_ASSETS, 'guides/index.json', ...slugs.map((slug) => `guides/${slug}.json`)];
+  const allowlist = [...ROOT_ASSETS, ...(ownerV2 ? V2_OWNER_ASSETS : []), 'guides/index.json', ...slugs.map((slug) => `guides/${slug}.json`)];
   await rm(outputDir, { recursive: true, force: true });
   await mkdir(outputDir, { recursive: true });
 
@@ -79,6 +95,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const outIndex = process.argv.indexOf('--out');
   const output = outIndex >= 0 ? process.argv[outIndex + 1] : undefined;
   if (outIndex >= 0 && (!output || output.startsWith('--'))) throw new Error('Usage: node scripts/build-preview-us.mjs [--out /tmp/path]');
-  const result = await buildPreviewAssets({ output });
+  const result = await buildPreviewAssets({ output, ownerV2: process.argv.includes('--owner-v2') });
   console.log(JSON.stringify(result, null, 2));
 }
