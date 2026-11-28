@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync, sign} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
+import {onRequestGet as connections} from '../functions/api/auth/oauth/connections.js';
 import {onRequestGet as providers} from '../functions/api/auth/oauth/providers.js';
 import {onRequestGet as start, onRequestPost as connect} from '../functions/api/auth/oauth/[provider]/start.js';
 import {onRequestGet as callback} from '../functions/api/auth/oauth/[provider]/callback.js';
 import {pkceChallenge} from '../functions/_shared/oauth.js';
 import {validateIdToken} from '../functions/_shared/oidc.js';
 import {sessionStorageId} from '../functions/_shared/session-token.js';
-import {workspaceMemberCap} from '../functions/_shared/util.js';
+import {getAccountContext, getUserFromSession, workspaceMemberCap} from '../functions/_shared/util.js';
 
 const db = new DatabaseSync(':memory:');
 for (const file of ['schema.sql', 'migrations/003_oauth_identity.sql']) {
@@ -18,7 +19,7 @@ const DB = {prepare(sql) {
   const make = (...params) => {
     const statement = db.prepare(sql);
     const bindings = sql.includes('?1') ? [{1: params[0], 2: params[1], 3: params[2]}] : params;
-    return {first: async () => statement.get(...bindings), run: async () => {
+    return {first: async () => statement.get(...bindings), all: async () => ({results: statement.all(...bindings)}), run: async () => {
       const meta = statement.run(...bindings);
       return {success: true, meta};
     }};
@@ -94,7 +95,28 @@ async function finish(attempt, token, browserCookie = attempt.cookie) {
 }
 const outcome = response => new URL(response.headers.get('Location')).searchParams.get('auth');
 const contexts = () => db.prepare('SELECT provider,email FROM oauth_identities ORDER BY provider').all().map(row => [row.provider,row.email]);
+const status = (token, configuration = env) => connections({
+  request: new Request(origin + '/api/auth/oauth/connections', {
+    headers: token ? {Cookie: 'sst_session=' + token} : {},
+  }),
+  env: configuration,
+});
+const expectedStatus = (google, microsoft) => ({connections: [
+  {provider:'google', connected:google}, {provider:'microsoft', connected:microsoft},
+]});
+const records = () => ['users', 'accounts', 'memberships'].map(table => db.prepare('SELECT * FROM ' + table).all());
+const beforeRecords = records();
+async function assertReturnedToWorkspace(response) {
+  const cookie = response.headers.getSetCookie().find(value => value.startsWith('sst_session=')).split(';')[0];
+  const user = await getUserFromSession(new Request(origin, {headers:{Cookie:cookie}}), env);
+  assert.equal(user.email, owner);
+  assert.equal((await getAccountContext(env, user)).account.id, 'a');
+}
+
 try {
+  assert.equal((await status()).status, 401);
+  assert.deepEqual(await (await status(ownerSession)).json(), expectedStatus(false, false));
+  assert.deepEqual(await (await status(ownerSession, {...env, OAUTH_ENABLED:'false'})).json(), {connections: []});
   assert.deepEqual(await providers({env: {...env, OAUTH_ENABLED:'false'}}).json(), {providers: []});
   assert.deepEqual(await providers({env}).json(), {providers: ['google', 'microsoft']});
   const badOrigin = new Request(origin + '/api/auth/oauth/google/start', {method:'POST', headers:{Origin:'https://example.invalid'}});
@@ -110,9 +132,14 @@ try {
   assert.equal(outcome(await finish(link, ownerSession)), 'oauth_linked');
   assert.equal(outcome(await finish(await begin('google', otherSession), otherSession)), 'oauth_conflict');
   assert.deepEqual(contexts(), [['google',owner]]);
+  assert.deepEqual(await (await status(ownerSession)).json(), expectedStatus(true, false));
+  assert.deepEqual(await (await status(otherSession)).json(), expectedStatus(false, false));
+  assert.deepEqual(await (await status(ownerSession, {...env, GOOGLE_OAUTH_CLIENT_SECRET:''})).json(),
+    {connections:[{provider:'microsoft',connected:false}]});
   const signedIn = await finish(await begin('google'));
   assert.equal(outcome(signedIn), 'ok');
   assert.ok(signedIn.headers.getSetCookie().some(cookie => /^sst_session=[a-f0-9]{64};/.test(cookie)));
+  await assertReturnedToWorkspace(signedIn);
   badSignature = true;
   assert.equal(outcome(await finish(await begin('google'))), 'oauth_error');
   badSignature = false;
@@ -133,7 +160,11 @@ try {
   assert.deepEqual(contexts(), [['google',owner]]);
   revokeLinkSession = false;
   assert.equal(outcome(await finish(await begin('microsoft', ownerSession), ownerSession)), 'oauth_linked');
-  assert.equal(outcome(await finish(await begin('microsoft'))), 'ok');
+  const microsoftSignIn = await finish(await begin('microsoft'));
+  assert.equal(outcome(microsoftSignIn), 'ok');
+  await assertReturnedToWorkspace(microsoftSignIn);
+  assert.deepEqual(await (await status(ownerSession)).json(), expectedStatus(true, true));
+  assert.deepEqual(records(), beforeRecords);
 } finally {
   globalThis.fetch = originalFetch;
 }

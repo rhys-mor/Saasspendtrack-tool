@@ -20,6 +20,75 @@
     var g = document.getElementById('sst-gate'); if (g) g.remove();
   }
 
+  var providerNames = { google: 'Google', microsoft: 'Microsoft' };
+  var oauthMessages = {
+    oauth_unlinked: 'This provider is not connected. Sign in by email, then connect it in Settings.',
+    oauth_linked: 'Sign-in method connected.',
+    oauth_conflict: 'That provider account could not be connected. Choose a different provider account and try again.',
+    oauth_error: 'Provider sign-in did not complete. You can try again or sign in by email.',
+  };
+
+  async function getOAuthJson(route) {
+    var response = await fetch('/api/auth/oauth/' + route, {
+      credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+    });
+    if (!response.ok) throw new Error('oauth_status_unavailable');
+    return response.json();
+  }
+
+  async function showProviderButtons(gate) {
+    try {
+      var result = await getOAuthJson('providers');
+      var options = gate.querySelector('.sst-oauth-options');
+      Object.keys(providerNames).forEach(function (provider) {
+        if (!result.providers.includes(provider)) return;
+        var link = document.createElement('a');
+        link.className = 'sst-btn sst-btn--ghost';
+        link.href = '/api/auth/oauth/' + provider + '/start';
+        link.textContent = 'Continue with ' + providerNames[provider];
+        options.appendChild(link);
+      });
+    } catch (_) {
+      // Email sign-in remains available if provider discovery fails.
+    }
+  }
+
+  async function showOAuthSettings(message) {
+    var section = document.getElementById('sst-oauth-settings');
+    if (!section) return;
+    var status = document.getElementById('sst-oauth-status');
+    var list = document.getElementById('sst-oauth-connections');
+    status.textContent = message || '';
+    if (message) section.hidden = false;
+    list.replaceChildren();
+    try {
+      var result = await getOAuthJson('connections');
+      result.connections.forEach(function (item) {
+        if (!Object.hasOwn(providerNames, item.provider)) return;
+        var label = providerNames[item.provider];
+        if (item.connected) {
+          var connected = document.createElement('p');
+          connected.textContent = label + ' — Connected';
+          list.appendChild(connected);
+          return;
+        }
+        var form = document.createElement('form');
+        form.method = 'post';
+        form.action = '/api/auth/oauth/' + item.provider + '/start';
+        var button = document.createElement('button');
+        button.type = 'submit';
+        button.className = 'sst-btn sst-btn--ghost';
+        button.textContent = 'Connect ' + label;
+        form.appendChild(button);
+        list.appendChild(form);
+      });
+      section.hidden = !message && !list.children.length;
+    } catch (_) {
+      status.textContent = 'Connection status is unavailable. Reopen Settings to try again.';
+      section.hidden = false;
+    }
+  }
+
   // ---- login screen ----
   function showLogin(message, mode) {
     var login = mode === 'login';
@@ -33,9 +102,11 @@
       '<input type="email" id="sst-email" placeholder="you@company.com" autocomplete="email" aria-label="Work email" />' +
       '<button class="sst-btn" id="sst-send">Email me a sign-in link</button>' +
       '</div>' +
+      '<div class="sst-oauth-options"></div>' +
       '<div class="sst-gate__foot">' + (login ? 'New here? ' : 'Already have an account? ') + '<button type="button" class="sst-btn sst-btn--ghost" id="sst-switch">' + (login ? 'Start free trial' : 'Log in') + '</button></div>' +
       '</div></div>');
     document.body.appendChild(gate);
+    void showProviderButtons(gate);
 
     gate.querySelector('#sst-switch').addEventListener('click', function () { showLogin(null, login ? 'trial' : 'login'); });
     var btn = gate.querySelector('#sst-send');
@@ -162,7 +233,9 @@
         return r.json();
       })
       .then(function (me) {
+        var oauthMessage = Object.hasOwn(oauthMessages, authParam) ? oauthMessages[authParam] : '';
         if (!me.authenticated) {
+          if (oauthMessage) { showLogin(oauthMessage, 'login'); return; }
           showLogin(authParam === 'expired' ? 'That sign-in link expired. Enter your email for a fresh one.'
             : authParam === 'invalid' ? 'That link was invalid. Enter your email to try again.' : null, new URLSearchParams(location.search).get('mode') === 'login' ? 'login' : 'trial');
           return;
@@ -171,6 +244,14 @@
         if (!me.entitled) { showPaywall(); return; }
         document.dispatchEvent(new Event('sst:authenticated'));
         if (me.status === 'trial') showBanner(me.daysLeft);
+        var settingsButton = document.getElementById('settings-btn');
+        if (settingsButton) {
+          settingsButton.addEventListener('click', function () {
+            void showOAuthSettings(oauthMessage);
+            oauthMessage = '';
+          });
+          if (oauthMessage) settingsButton.click();
+        }
         // active or in-trial: app runs normally underneath.
       })
       .catch(function (err) {

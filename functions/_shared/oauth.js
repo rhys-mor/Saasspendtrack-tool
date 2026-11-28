@@ -50,7 +50,7 @@ export async function beginOAuth(request, env, provider, linking = false) {
     .bind(await sha256Hex(state), provider, binding, nonce, verifier, redirectUri, t + 600000, t).run();
   if (!inserted.success) throw new Error('oauth_attempt_not_saved');
   const url = new URL(config.authorize);
-  url.search = new URLSearchParams({client_id:config.clientId, redirect_uri:redirectUri, response_type:'code', scope:config.scope, state, nonce, code_challenge:await pkceChallenge(verifier), code_challenge_method:'S256'}).toString();
+  url.search = new URLSearchParams({client_id:config.clientId, redirect_uri:redirectUri, response_type:'code', prompt:'select_account', scope:config.scope, state, nonce, code_challenge:await pkceChallenge(verifier), code_challenge_method:'S256'}).toString();
   return oauthRedirect(url.toString(), 'sst_oauth_browser=' + browser + '; Path=/api/auth/oauth; HttpOnly; Secure; SameSite=Lax; Max-Age=600');
 }
 export async function consumeOAuthAttempt(request, env, provider, state) {

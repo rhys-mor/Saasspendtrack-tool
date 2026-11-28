@@ -25,6 +25,10 @@
 .sst-btn:hover { background: #15803d; }
 .sst-btn--ghost { background: #f1f5f9; color: #0f172a; }
 .sst-btn--ghost:hover { background: #e2e8f0; }
+.sst-oauth-options { display: grid; gap: 8px; margin-top: 12px; }
+.sst-oauth-options a { text-align: center; }
+#sst-oauth-settings { margin-top: 16px; }
+#sst-oauth-connections form { margin-top: 8px; }
 .sst-btn--pair { width: calc(50% - 5px); display: inline-block; }
 .sst-btn--pair:first-of-type { margin-right: 8px; }
 .sst-gate__msg { font-size: 13px; margin: 0 0 14px; padding: 10px 12px; border-radius: 8px; }
