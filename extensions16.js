@@ -11,7 +11,7 @@
       (optional personalisation field)
    2. The problem (one sentence) + three solution columns
    3. Pricing card (one tier)
-   4. CTA band with QR code to saasspendtrack.com and company info
+   4. CTA band with QR code to app.saasspendtrack.com and company info
 
    Personalisation: prospect name + distributor name are editable in the
    preview and bake into the PDF. State persists so the same values come
@@ -100,7 +100,7 @@ function onepagerHtml(s) {
   const yearCount = new Date().getFullYear();
   const accent = s.accentColor || '#0f2a5e';
   const prospect = s.prospectName ? escapeHtml(s.prospectName) : '';
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?data=${encodeURIComponent('https://saasspendtrack.com' + (prospect ? '?ref=' + encodeURIComponent(s.prospectName) : ''))}&size=200x200&margin=2`;
+  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?data=${encodeURIComponent('https://app.saasspendtrack.com/' + (prospect ? '?ref=' + encodeURIComponent(s.prospectName) : ''))}&size=200x200&margin=2`;
 
   return `
     <!-- Band 1: Hero -->
@@ -114,7 +114,7 @@ function onepagerHtml(s) {
       </div>
       ${prospect ? `<div class="op-prospect">Prepared for <b>${prospect}</b></div>` : ''}
       <div class="op-hero-value">
-        Built for Indian and APAC mid-market. Spend tracking, contract intelligence, renewals, approvals, licence forecasting, and natural-language search - in one tool, on your browser or on-prem.
+        SaaS spend and renewal tracking for finance, procurement, and IT teams at mid-market companies.
       </div>
     </div>
 
@@ -127,7 +127,7 @@ function onepagerHtml(s) {
         <div class="op-pillar">
           <div class="op-pillar-icon" style="background:${accent}">1</div>
           <div class="op-pillar-title">See everything</div>
-          <div class="op-pillar-body">Every contract, invoice, renewal and licence utilisation in one dashboard. Spend sliced by department, category, vendor or any time window. 44 data-source connectors for auto-pulled data.</div>
+          <div class="op-pillar-body">Track contracts, invoices, renewals, and license usage in one workspace. Review spend by department, category, and vendor.</div>
         </div>
         <div class="op-pillar">
           <div class="op-pillar-icon" style="background:${accent}">2</div>
@@ -145,19 +145,17 @@ function onepagerHtml(s) {
     <!-- Band 3: Pricing + differentiator -->
     <div class="op-section op-pricing-band">
       <div class="op-pricing">
-        <div class="op-price-head">Growth · Annual upfront · Price locked for life</div>
+        <div class="op-price-head">Growth · Annual plan</div>
         <div class="op-price-main">$2,000<span>/year</span></div>
-        <div class="op-price-inr">Includes 250 active contracts · $100/year per 50 additional</div>
-        <div class="op-price-list">Unlimited users · Founding: $1,499/year while available · 7-day free trial, no credit card</div>
+        <div class="op-price-inr">250 active contracts · $100/year per additional 50</div>
+        <div class="op-price-list">Unlimited users · Contact us about annual plans</div>
       </div>
       <div class="op-diff">
-        <div class="op-diff-title">Why this, not Zluri or Spendflo?</div>
+        <div class="op-diff-title">Decision Intelligence · Planned upgrade</div>
         <ul>
-          <li><b>Built for India &amp; APAC</b> - lakh/crore, Indian SaaS stack seeded</li>
-          <li><b>On-prem by custom quote</b> for BFSI, healthcare, public sector and other regulated industries</li>
-          <li><b>$2,000/year for Growth</b> compared with a reported $36,820 median annual Zluri contract</li>
-          <li><b>Browser-only</b> - data never leaves your organisation unless you choose to sync a connector</li>
-          <li><b>Live in minutes</b>, not months - no implementation team</li>
+          <li>Compare renewal options and their budget impact.</li>
+          <li>Review recommendations alongside contract and usage evidence.</li>
+          <li>Record approvals and outcomes in the same workspace.</li>
         </ul>
       </div>
     </div>
@@ -165,9 +163,9 @@ function onepagerHtml(s) {
     <!-- Band 4: CTA + QR -->
     <div class="op-cta">
       <div class="op-cta-left">
-        <div class="op-cta-headline">Try it live right now.</div>
-        <div class="op-cta-url">saasspendtrack.com</div>
-        <div class="op-cta-sub">Scan or type the URL. Trial opens straight in your browser with a seed dataset. No signup required to look around.</div>
+        <div class="op-cta-headline">Start a free 7-day trial</div>
+        <div class="op-cta-url">app.saasspendtrack.com</div>
+        <div class="op-cta-sub">Sign in with an email link. No card required.</div>
         ${(s.distributorName || s.distributorEmail || s.distributorPhone) ? `
           <div class="op-cta-contact">
             ${s.distributorName ? `<div><b>${escapeHtml(s.distributorName)}</b></div>` : ''}

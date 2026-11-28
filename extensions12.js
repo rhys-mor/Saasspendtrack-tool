@@ -10,6 +10,7 @@
    ========================================================================== */
 
 const CHANGELOG = [
+  {"date":"2026-11-29","phase":"V1","title":"Public 7-day trial is live","kind":"feature","items":["Email sign-in gives new users a 7-day trial and an empty workspace, with no card required.","Workspace tracking and renewal alerts are available in V1. Contact us about annual plans."]},
   { date: '2026-11-15', phase: 'Phase 54', title: 'Mobile layout rescue + PWA (install as app on iOS, Android, desktop)', kind: 'feature', items: [
     'Mobile fix (triggered by Vinay\'s screenshot showing broken header): topbar on mobile had fixed 56px height but urgency chips wrapped vertically and spilled over the dashboard content. Also plan badge / breadcrumb / mobile nav all competing for the same strip.',
     'Topbar now grows vertically on mobile (height: auto, flex-wrap). Urgency strip is now horizontally scrollable instead of wrapping - all chips fit in one scrollable row. Mobile nav tighter. Main content padding reduced to claim horizontal space. Stat tiles 2-up on tablet, 1-up on phone.',
@@ -496,6 +497,8 @@ const CHANGELOG = [
 ];
 
 const DEFAULT_ROADMAP = [
+  {"id":"rm-provider-sign-in","theme":"Identity","status":"next","title":"Google and Microsoft sign-in","body":"First, connect providers to existing accounts in preview. Direct provider trial signup follows. Email links remain available.","scope":["Google and Microsoft account linking","Provider-based trial signup after linking is verified"],"upvotes":0},
+  {"id":"rm-decision-intelligence","theme":"Commercial","status":"planned","title":"Decision Intelligence paid upgrade","body":"An optional upgrade in the same SaaS Spend Track workspace, starting with a guided renewal workflow.","scope":["Compare renewal options and budget impact","Review the contract and usage evidence","Record finance approvals and actual outcomes"],"upvotes":0},
   // --- TIER 1: UNBLOCKS BACKEND + REAL DATA ---
   { id: 'rm-01', theme: 'Backend foundation', status: 'next', title: 'Server tier: Node + Postgres + S3 object storage',
     body: 'Ship the backend that the current client-only app assumes. Users and workspaces become real. All state migrates from localStorage to the API.',
@@ -515,17 +518,14 @@ const DEFAULT_ROADMAP = [
   { id: 'rm-06', theme: 'Enterprise readiness', status: 'planned', title: 'Tunable risk weights per customer',
     body: 'Risk-engine weights are currently static. Customers (especially BFSI) will want to override - e.g. weight liability cap higher than vendor concentration.',
     scope: ['Weight editor in Settings', 'Per-dimension weight slider', 'Industry defaults preserved as presets'], upvotes: 4 },
-  { id: 'rm-07', theme: 'Enterprise readiness', status: 'planned', title: 'SSO for Login (SAML 2.0 / OIDC)',
-    body: 'Customer logs in with their own Okta / Entra ID / Google Workspace; SCIM for provisioning.',
+  { id: 'rm-07', theme: 'Enterprise readiness', status: 'planned', title: 'Organization-enforced SSO and SCIM',
+    body: 'Workspace admins can require their organization identity provider and provision access centrally.',
     scope: ['SAML 2.0 service provider', 'SCIM 2.0 user and group provisioning', 'Role mapping from IdP groups'], upvotes: 8 },
 
   // --- TIER 3: PRODUCT DEPTH ---
   { id: 'rm-08', theme: 'Product depth', status: 'planned', title: 'Vendor contact book',
     body: 'Capture rep name, direct email, phone, last outreach date, renewal notes per vendor. Renewals become context-rich conversations.',
     scope: ['Contact table on each subscription', 'Last-outreach timestamp', 'Pre-filled renegotiation email templates'], upvotes: 6 },
-  { id: 'rm-09', theme: 'Product depth', status: 'planned', title: 'Price benchmarking across the cohort',
-    body: '"What others pay" benchmarks for each vendor. Needs opt-in anonymised data sharing across the design-partner base.',
-    scope: ['Opt-in benchmark participation', 'Anonymised quarterly medians per vendor', 'Benchmark line on contract review'], upvotes: 9 },
   { id: 'rm-10', theme: 'Product depth', status: 'shipped', title: 'AI chat on the whole contract corpus',
     body: 'Shipped in Phase 12 - text and voice Q&A grounded in your own data, 14 intent patterns, clickable source trail. Next: semantic search across full contract text via embeddings when the server tier ships.',
     scope: ['Shipped: 14 intents, text + voice, grounded citations, chat history', 'Next: embeddings over ingested contract PDFs', 'Next: role-aware answers (Finance sees spend, Legal sees terms)'], upvotes: 15 },
