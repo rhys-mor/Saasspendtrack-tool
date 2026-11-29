@@ -13,7 +13,7 @@ export async function onRequestGet({ request, env }) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Trial dashboard | SaaS Spend Track</title>
+<title>Customer dashboard | SaaS Spend Track</title>
 <style nonce="${nonce}">
   :root { color-scheme: light; font: 15px/1.5 system-ui,sans-serif; color: #12241d; background: #f4f7f5; }
   * { box-sizing: border-box; }
@@ -43,21 +43,27 @@ export async function onRequestGet({ request, env }) {
 </head>
 <body><main>
 <a href="/">Back to SaaS Spend Track</a>
-<h1>Trial dashboard</h1>
-<p>Signups, workspace adoption, saved data and team access.</p>
+<h1>Customer dashboard</h1>
+<p>Trials, paid customers, adoption, billing and team access.</p>
 <dl class="summary" id="totals"></dl>
+<section class="panel" id="billing" aria-labelledby="billing-title">
+<h2 id="billing-title">Payments by currency</h2>
+<p>Verified ledger payments for the accounts in this dashboard. Amounts are gross and exclude unreconciled or legacy-only records.</p>
+<div id="billing-table"></div>
+</section>
 <section class="panel" aria-labelledby="trial-list-title">
-<h2 id="trial-list-title">Trial signups</h2>
+<h2 id="trial-list-title">Customer accounts</h2>
 <form class="controls" id="filters">
   <label>Search by email or workspace <input type="search" name="q" maxlength="160"></label>
-  <label>Status <select name="status"><option value="all">All statuses</option><option value="active">Active</option><option value="expired">Expired</option><option value="converted">Paid or activated</option></select></label>
+  <label>Status <select name="status"><option value="all">All statuses</option><option value="active">Active</option><option value="expired">Trial expired</option><option value="paid">Paid access</option><option value="paid_ended">Paid access ended</option><option value="access_only">Payment unverified</option><option value="renewal_due">Paid access ends in 30 days</option></select></label>
+  <label>Paid usage and payment window <select name="days"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select></label>
   <button>Apply filters</button>
 </form>
 <p id="list-status" role="status"></p>
 <div class="table-wrap" id="list"></div>
 <div class="controls"><button id="prev" disabled>Previous</button><button id="next" disabled>Next</button></div>
 </section>
-<section class="panel" id="detail" aria-label="Trial details" tabindex="-1" hidden></section>
+<section class="panel" id="detail" aria-label="Account details" tabindex="-1" hidden></section>
 </main>
 <script nonce="${nonce}">
 'use strict';
@@ -89,11 +95,29 @@ function metric(label, value) {
   return box;
 }
 const date = value => value ? new Date(value).toLocaleString() : '—';
-const statusLabel = {active: 'Active trial', expired: 'Expired', converted: 'Paid or activated'};
+const statusLabel = {active: 'Active trial', expired: 'Trial expired', paid: 'Paid access',
+  paid_ended: 'Paid access ended', access_only: 'Payment unverified'};
+function money(value, currency) {
+  if (!Number.isSafeInteger(value) || !/^[A-Z]{3}$/.test(currency)) return '—';
+  const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'code' });
+  return formatter.format(value / (10 ** formatter.resolvedOptions().maximumFractionDigits));
+}
+function appendActivity(panel, title, activity) {
+  panel.append(element('h3', title));
+  if (!activity) {
+    panel.append(element('p', 'No telemetry available for this window.'));
+    return;
+  }
+  panel.append(element('p', date(activity.start) + ' to ' + date(activity.end) + '. ' +
+    activity.active_actors + ' distinct actors took a recorded product action. Last recorded product action: ' + date(activity.last_action) + '.'),
+    table(['Feature action', 'Recorded actions', 'Distinct actors'], activity.features.map(row =>
+      [row.label, row.actions, row.actors]), 'No recorded activities.'));
+  if (!activity.collecting) panel.append(element('p', 'New analytics collection is currently unconfigured.'));
+}
 async function get(params, signal) {
   const response = await fetch('/api/admin/trials?' + params, { cache: 'no-store', signal });
   if (!response.ok) throw new Error(response.status === 401 ? 'Session expired. Sign in again.' :
-    response.status === 403 ? 'Platform owner access is required.' : 'Could not load trial data. Try again.');
+    response.status === 403 ? 'Platform owner access is required.' : 'Could not load customer data. Try again.');
   return response.json();
 }
 let page = 1;
@@ -107,7 +131,7 @@ async function list() {
   $('detail').hidden = true;
   $('detail').replaceChildren();
   $('list').replaceChildren();
-  $('list-status').textContent = 'Loading trials…';
+  $('list-status').textContent = 'Loading accounts…';
   $('prev').disabled = $('next').disabled = true;
   try {
     const params = new URLSearchParams(filters);
@@ -115,21 +139,36 @@ async function list() {
     const data = await get(params, signal);
     if (signal.aborted) return;
     const total = Object.values(data.totals).reduce((sum, count) => sum + count, 0);
-    $('totals').replaceChildren(metric('Total signups', total),
-      metric('Active trials', data.totals.active), metric('Expired', data.totals.expired),
-      metric('Paid or activated', data.totals.converted));
+    const { conversion, paidEngagement, provisioned, renewalsDue, pipeline, paymentsByCurrency } = data.overview;
+    $('totals').replaceChildren(metric('Total accounts', total),
+      metric('New accounts · ' + data.days + 'd', pipeline.new_accounts),
+      metric('Active trials', data.totals.active), metric('Trials expired', data.totals.expired),
+      metric('Trials ending in 3 days', pipeline.trials_ending), metric('Active trials with no recorded owner sign-in', pipeline.trials_without_sign_in),
+      metric('Paid access', data.totals.paid), metric('Paid access ended', data.totals.paid_ended),
+      metric('Payment unverified', data.totals.access_only),
+      metric('Trial-to-paid conversion', conversion.decided ? Math.round(1000 * conversion.paid / conversion.decided) / 10 + '%' : '—'),
+      metric('Provisioned users', provisioned), metric('Paid access ends in 30 days', renewalsDue),
+      metric('Paid workspaces with activity · ' + data.days + 'd', paidEngagement?.workspaces ?? '—'),
+      metric('Distinct paid workspace actors · ' + data.days + 'd', paidEngagement?.actors ?? '—'),
+      metric('Paid accounts with no recorded activity · ' + data.days + 'd',
+        paidEngagement ? data.totals.paid - paidEngagement.workspaces : '—'));
+    $('billing-table').replaceChildren(table(['Currency', 'Payments', 'Gross all time', 'Gross last ' + data.days + ' days'],
+      paymentsByCurrency.map(row => [row.currency, row.payments, money(row.total, row.currency), money(row.recent, row.currency)]),
+      'No verified payment records.'));
+    $('billing-table').append(element('p', 'Trial conversion: ' + conversion.paid + ' paid out of ' + conversion.decided +
+      ' trials with a recorded outcome. Activity counts depend on available telemetry.'));
     const first = (page - 1) * data.pageSize + 1;
     const last = first + data.trials.length - 1;
-    $('list-status').textContent = data.trials.length ? 'Showing ' + first + '–' + last + ' of ' + data.matched : 'No trials on this page.';
+    $('list-status').textContent = data.trials.length ? 'Showing ' + first + '–' + last + ' of ' + data.matched : 'No accounts on this page.';
     $('prev').disabled = page === 1;
     $('next').disabled = !data.trials.length || last >= data.matched;
-    $('list').append(table(['Signup email', 'Workspace', 'Status', 'Started', 'Trial ends', 'Provisioned users', 'Last recorded trial action'],
+    $('list').append(table(['Account email', 'Workspace', 'Status', 'Access deadline', 'Provisioned users', 'Last recorded action'],
       data.trials.map(trial => {
         const button = element('button', trial.email);
         button.className = 'link';
         button.addEventListener('click', () => detail(trial.email));
         return [button, trial.workspace_name || 'Awaiting workspace', statusLabel[trial.status],
-          date(trial.started_at), date(trial.trial_ends_at), trial.provisioned, date(trial.last_recorded_trial_action)];
+          date(trial.paid_since == null ? (trial.status === 'access_only' ? null : trial.trial_ends_at) : trial.paid_until), trial.provisioned, date(trial.last_recorded_action)];
       }), 'Try another search or status.'));
   } catch (error) {
     if (!signal.aborted) $('list-status').textContent = error.message;
@@ -141,16 +180,24 @@ async function detail(email) {
   const signal = detailRequest.signal;
   const panel = $('detail');
   panel.hidden = false;
-  const loading = element('p', 'Loading trial details…');
+  const loading = element('p', 'Loading account details…');
   loading.setAttribute('role', 'status');
   panel.replaceChildren(loading);
   panel.focus();
   try {
     const data = await get(new URLSearchParams({signup: email}), signal);
     if (signal.aborted) return;
-    const { trial, inventory, members, invitations, activity } = data;
+    const { trial, inventory, members, invitations, activity, paidActivity, accessActivity, billing } = data;
     panel.replaceChildren(element('h2', trial.workspace_name || trial.email),
-      element('p', statusLabel[trial.status] + ' · ' + trial.email + ' · Signup last sign-in: ' + date(trial.last_login_at)),
+      element('p', statusLabel[trial.status] + ' · ' + trial.email + ' · Last owner sign-in: ' + date(trial.last_login_at)),
+      element('p', 'Signed up: ' + date(trial.started_at) + ' · Trial window ended or ends: ' + date(data.trialEnd)),
+      element('h3', 'Plan and payments'),
+      element('p', (trial.plan || 'No recorded plan') + ' · Earliest payment on record: ' + date(trial.paid_since)
+        + ' · Paid access deadline: ' + date(trial.paid_until)),
+      table(['Evidence', 'Tier', 'Amount', 'Recorded', 'Paid access through'], billing.map(row => [
+        trial.billing_source === 'ledger' ? 'Verified ledger' : 'Legacy billing record', row.tier,
+        money(row.amount, row.currency), date(row.recorded_at), date(row.entitlement_until),
+      ]), 'No payment record available.'),
       element('h3', 'Saved workspace data'),
       element('p', inventory ? 'Current saved records as of ' + date(data.savedAt) + '. Counts exclude flagged sample records. Contract evidence can come from a file or pasted text.' : 'No readable saved workspace snapshot.'));
     if (inventory) {
@@ -163,14 +210,9 @@ async function detail(email) {
       ]) metrics.append(metric(label, value));
       panel.append(metrics);
     }
-    panel.append(element('h3', 'Feature usage during trial'));
-    if (activity) {
-      panel.append(element('p', date(trial.started_at) + ' to ' + date(data.trialEnd) + '. ' +
-        activity.active_actors + ' distinct actors took a recorded product action. Last recorded product action: ' + date(activity.last_action) + '.'),
-        table(['Feature action', 'Recorded actions', 'Distinct actors'], activity.features.map(row =>
-          [row.label, row.actions, row.actors]), 'No recorded activities.'));
-      if (!activity.collecting) panel.append(element('p', 'New analytics collection is currently unconfigured.'));
-    } else panel.append(element('p', 'Trial activity telemetry is unavailable for this signup.'));
+    if (data.trialEnd > trial.started_at) appendActivity(panel, 'Feature usage during trial', activity);
+    if (trial.paid_since != null) appendActivity(panel, 'Feature usage after payment', paidActivity);
+    if (trial.status === 'access_only') appendActivity(panel, 'Recent workspace feature usage', accessActivity);
     panel.append(element('p', 'Zero means no event was recorded. Page views, browser-only actions and exports are outside this report. Earlier activity may predate telemetry.'),
       element('h3', 'Users and roles'),
       element('p', members.filter(member => member.status === 'active').length + ' provisioned users. Login times and roles reflect current records.'),
