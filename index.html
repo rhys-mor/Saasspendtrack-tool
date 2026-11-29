@@ -8021,20 +8021,9 @@ async function loadTesseract() {
   return window.Tesseract;
 }
 async function pdfPagesToImages(file, maxPages = 6) {
-  // Fallback: use PDF.js via CDN to rasterise. Lazy loaded.
-  if (!window.pdfjsLib) {
-    await new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.379/build/pdf.min.mjs';
-      s.type = 'module'; s.onload = resolve; s.onerror = reject;
-      document.head.appendChild(s);
-    });
-  }
-  // pdfjs mjs returns global via import, so we fall back to a simpler path:
-  const buf = await file.arrayBuffer();
-  const pdfjs = window.pdfjsLib || (await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.379/build/pdf.min.mjs'));
-  if (pdfjs.GlobalWorkerOptions) pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.379/build/pdf.worker.min.mjs';
-  const doc = await pdfjs.getDocument({ data: buf }).promise;
+  const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+  const doc = await pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
   const pages = [];
   const n = Math.min(doc.numPages, maxPages);
   for (let i = 1; i <= n; i++) {
