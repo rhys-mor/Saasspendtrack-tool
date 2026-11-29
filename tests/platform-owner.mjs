@@ -125,3 +125,31 @@ for (const [cookie, bindings, status] of [
 assert.match(html, /id="sst-v2-demo" href="\/owner\/v2" target="_blank" rel="noopener noreferrer" hidden/);
 assert.match(html, /querySelector\('#sst-v2-demo'\)\.hidden = me\.platformOwner !== true/);
 console.log('Platform owner V2 demo authorization and launch targets passed');
+
+const { onRequestGet: documents } = await import('../functions/api/platform/documents.js');
+const privateFile = 'SaaS-Spend-Track-Capabilities.pdf';
+const bucket = {
+  async head(key) { return key === 'owner-documents/' + privateFile ? { size: 8 } : null; },
+  async get(key) { return await this.head(key) ? { body: '%PDF-1.7' } : null; },
+};
+const requestDocuments = (bindings, email, query = '') => documents({
+  request: new Request('https://example.com/api/platform/documents' + query, {
+    headers: { cookie: email ? 'sst_session=' + validToken : '' },
+  }),
+  env: { ...bindings, OWNER_DOCUMENTS: bucket },
+});
+assert.equal((await requestDocuments(env(owner), null)).status, 401);
+assert.equal((await requestDocuments(env(customer), customer)).status, 403);
+assert.equal((await requestDocuments(env(customer), customer, '?file=' + privateFile)).status, 403);
+assert.equal((await requestDocuments(env(owner), owner, '?file=..%2Fsecret')).status, 404);
+const documentsList = await (await requestDocuments(env(owner), owner)).json();
+assert.equal(documentsList.documents.length, 12);
+assert.equal(documentsList.documents.filter(row => row.available).length, 1);
+const documentDownload = await requestDocuments(env(owner), owner, '?file=' + privateFile);
+assert.equal(documentDownload.status, 200);
+assert.match(documentDownload.headers.get('cache-control'), /no-store/);
+assert.match(documentDownload.headers.get('content-disposition'), /attachment/);
+assert.equal(await documentDownload.text(), '%PDF-1.7');
+const missingBucket = await documents({ request: req('sst_session=' + validToken), env: env(owner) });
+assert.equal((await missingBucket.json()).storageAvailable, false);
+console.log('Owner Documents authorization, listing and download passed');
