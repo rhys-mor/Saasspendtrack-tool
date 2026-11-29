@@ -38,6 +38,16 @@ function validCurrency(snapshot, code) {
     (typeof currency === 'string' && currency.toUpperCase() === code));
 }
 
+// Record a successful save that adds or replaces source evidence. Pasted text
+// can also supply a source hash, so this is not a count of files uploaded.
+function addsContractEvidence(snapshot, previous) {
+  const sources = rows => (rows || []).filter(sub => !sub.fromPreset && sub.id
+    && (sub.hasPdf || sub.msaUploaded || sub.contract?.sourceHash));
+  const prior = new Map(sources(previous?.subscriptions).map(sub => [sub.id, sub.contract?.sourceHash ?? null]));
+  return sources(snapshot.subscriptions).some(sub => !prior.has(sub.id)
+    || Boolean(sub.contract?.sourceHash && sub.contract.sourceHash !== prior.get(sub.id)));
+}
+
 function versionConflict() {
   return json({ error: 'version_conflict', message: 'This workspace changed since you opened it. Reload before saving.' }, 409);
 }
@@ -110,6 +120,7 @@ export async function onRequestPut({ request, env }) {
   }
 
   let saved;
+  let previous;
   let subscriptionsChanged = (snapshot.subscriptions || []).some(s => s.fromPreset !== true);
   if (expectedVersion === 0) {
     // Exactly one first writer can create a workspace. Others receive 409.
@@ -120,7 +131,6 @@ export async function onRequestPut({ request, env }) {
     const current = await env.DB.prepare('SELECT data, version FROM app_data WHERE email=?')
       .bind(key).first();
     if (current?.version !== expectedVersion) return versionConflict();
-    let previous;
     try { previous = JSON.parse(current.data); } catch { previous = null; }
     if (!validSnapshot(previous)) return json({ error: 'invalid_saved_data' }, 503);
     subscriptionsChanged = JSON.stringify((previous.subscriptions || []).filter(s => s.fromPreset !== true)) !== JSON.stringify((snapshot.subscriptions || []).filter(s => s.fromPreset !== true));
@@ -154,6 +164,9 @@ export async function onRequestPut({ request, env }) {
   if (!saved) return versionConflict();
   if (!correction && subscriptionsChanged) {
     await recordUsage(env, {accountId:ctx.membership.account_id,email:user.email,eventName:'subscription_saved',eventId:String(saved.version)});
+  }
+  if (!correction && env.USAGE_HMAC_SECRET && addsContractEvidence(snapshot, previous)) {
+    await recordUsage(env, {accountId:ctx.membership.account_id,email:user.email,eventName:'contract_uploaded',eventId:String(saved.version)});
   }
   return json({ ok: true, version: saved.version });
 }

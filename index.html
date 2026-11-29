@@ -2695,6 +2695,11 @@ body:has(.ob-checklist) .ob-help { bottom: calc(20px + 68px); }
   color: rgba(255,255,255,0.4); font-style: italic;
 }
 
+#score-methodology { width: min(640px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow: auto; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+#score-methodology::backdrop { background: rgb(15 23 42 / 65%); }
+#score-methodology form { display: flex; justify-content: flex-end; }
+#score-methodology dt { font-weight: 700; margin-top: 14px; }
+#score-methodology dd { margin: 3px 0 0; }
 [data-score-explanation] { cursor: help; text-decoration: underline dotted; text-underline-offset: 0.2em; }
 [data-score-explanation]:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 2px; }
 #score-explanation-tooltip {
@@ -2842,6 +2847,7 @@ body:has(.ob-checklist) .ob-help { bottom: calc(20px + 68px); }
           <div class="account-menu-panel">
             <span id="sst-account-email"></span>
             <span id="sst-account-entitlement" hidden>Platform Owner — Lifetime Access</span>
+            <a id="sst-trial-dashboard" href="/admin/trials" hidden>Trial dashboard</a>
             <a href="https://saasspendtrack.com/trust/" target="_blank" rel="noopener" aria-label="Trust Center (opens in a new tab)">Trust Center</a>
             <button type="button" class="sst-btn" id="sst-account-signout">Sign out</button>
             <span class="account-menu-error" role="alert"></span>
@@ -3039,6 +3045,7 @@ body:has(.ob-checklist) .ob-help { bottom: calc(20px + 68px); }
   <!-- Consumption -->
   <section id="consumption" class="view">
     <div class="section-head"><div><h2>Licence usage</h2><p class="page-sub">Seats you pay for versus seats people actually use.</p></div></div>
+    <p><button class="btn btn-ghost btn-sm" type="button" data-score-methodology>Score methodology</button></p>
     <p class="contract-lede">Total licenses, assigned, utilized, unused seats, and the dollar cost of what's sitting idle. Reclaim before renewal, not after.</p>
 
     <div class="stat-grid" style="margin-bottom:18px">
@@ -3214,6 +3221,8 @@ body:has(.ob-checklist) .ob-help { bottom: calc(20px + 68px); }
       </div>
     </div>
 
+    <p><button class="btn btn-ghost btn-sm" type="button" data-score-methodology>Score methodology</button></p>
+
     <div class="panel" style="margin-bottom:12px">
       <h2>Bulk ingestion</h2>
       <p class="panel-sub">Upload multiple contracts and review the extracted terms in your draft subscriptions. Text recognition runs when a file contains scans.</p>
@@ -3381,18 +3390,21 @@ body:has(.ob-checklist) .ob-help { bottom: calc(20px + 68px); }
   <!-- Analytics -->
   <section id="analytics" class="view">
     <div class="section-head"><div><h2>Analytics</h2><p class="page-sub">Snapshots across the whole stack. Filter by department, category or tool and every panel updates.</p></div></div>
+    <p><button class="btn btn-ghost btn-sm" type="button" data-score-methodology>Score methodology</button></p>
     <div id="analytics-body"></div>
   </section>
 
   <!-- Playbook -->
   <section id="playbook" class="view">
     <div class="section-head"><div><h2>Clause playbook</h2><p class="page-sub">Define the terms your legal team will accept. Every contract is scored against them; deviations are flagged with the severity you set.</p></div></div>
+    <p><button class="btn btn-ghost btn-sm" type="button" data-score-methodology>Score methodology</button></p>
     <div id="playbook-body"></div>
   </section>
 
   <!-- Risk analytics -->
   <section id="risk" class="view">
     <div class="section-head"><div><h2>Risk analytics</h2><p class="page-sub">Portfolio risk across financial, legal, operational, functional, usage, data, compliance and vendor-concentration dimensions.</p></div></div>
+    <p><button class="btn btn-ghost btn-sm" type="button" data-score-methodology>Score methodology</button></p>
     <div id="risk-analytics-body"></div>
   </section>
 
@@ -8759,6 +8771,7 @@ function openContractDetail(id) {
     <h2>${escapeHtml(sub.name)} · Contract review</h2>
     <p class="contract-summary" style="margin-bottom:14px">${escapeHtml(sub.category || '')} · ${escapeHtml(sub.team || '')} · ${c.ingestionReview?.pricing && !sub.cost ? 'Pricing pending review' : `${formatMoney(sub.cost)} ${sub.cycle}`} · renewal ${sub.renewal || '-'}${(sub.startDate && sub.endDate) ? ` · term ${sub.startDate} → ${sub.endDate}` : ''}${sub.totalValue ? ` · TCV ${formatMoney(sub.totalValue)}` : ''}${sub.plan ? ` · ${escapeHtml(sub.plan)} plan` : ''}${sub.pricingModel ? ` · ${({ flat: 'flat', seat: 'per seat', usage: 'usage-based', tiered: 'tiered' })[sub.pricingModel] || ''}` : ''}</p>
     ${contractEvidenceNote(sub)}
+    <p><button class="btn btn-ghost btn-sm" type="button" data-score-methodology>Score methodology</button></p>
     <div class="stat-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:16px">
       <div class="stat-card" style="cursor:default"><span class="stat-label">Overall risk</span><span class="stat-value" style="color:var(--${riskBand(r.overall).cls}-text,var(--text))">${scoreText(r.overall, overallRiskExplanation(r))}</span><span class="stat-sub">${riskBand(r.overall).label}</span></div>
       <div class="stat-card" style="cursor:default"><span class="stat-label">Clauses captured</span><span class="stat-value">${scoreText(coverage.count, coverage.explanation)}</span><span class="stat-sub">of ${CLAUSE_LIBRARY.length}</span></div>
@@ -15104,6 +15117,7 @@ function ensureForecastView() {
     <div class="section-head">
       <div>
         <h2>Licence forecast</h2>
+        <button class="btn btn-ghost btn-sm" type="button" data-score-methodology>Score methodology</button>
         <p class="page-sub">Capacity-planning-driven licence demand. Model headcount growth, utilisation target and per-vendor adoption; get recommendations for every seat-based contract.</p>
       </div>
       <div style="display:flex;gap:8px">
@@ -22393,6 +22407,7 @@ window.PWA = {
     trigger.textContent = (me.email || '?').slice(0, 2).toUpperCase();
     menu.querySelector('#sst-account-email').textContent = me.email || '';
     menu.querySelector('#sst-account-entitlement').hidden = me.platformOwner !== true;
+    menu.querySelector('#sst-trial-dashboard').hidden = me.platformOwner !== true;
     bindSignOut(menu.querySelector('#sst-account-signout'), menu.querySelector('[role="alert"]'));
     document.addEventListener('click', function (event) {
       if (!menu.contains(event.target)) menu.open = false;
@@ -22524,6 +22539,34 @@ window.PWA = {
     document.head.appendChild(script);
   } catch (_) { /* Fail closed. */ }
 })();
+</script>
+<dialog id="score-methodology" aria-labelledby="score-methodology-title">
+  <form method="dialog"><button class="btn btn-ghost btn-sm" autofocus>Close</button></form>
+  <h2 id="score-methodology-title">Score methodology</h2>
+  <p>Hover, focus or tap an underlined value to see the inputs used for that record.</p>
+  <dl>
+    <dt>Contract risk</dt>
+    <dd>Each of eight dimensions takes its highest triggered rule score. A dimension starts at 10 when no rule triggers. Overall risk is the rounded average of the eight scores. The bands are Low 0–29, Medium 30–49, High 50–69 and Critical 70–100. Missing contract data can affect the result.</dd>
+    <dt>Portfolio and department risk</dt>
+    <dd>Average the scored contracts equally and round to a whole number. Annualised risk exposure sums each contract’s annual spend multiplied by its risk score divided by 100.</dd>
+    <dt>Scenario risk change</dt>
+    <dd>Subtract the rounded average risk before the scenario from the rounded average after it. The calculation uses the scored contracts included at each stage.</dd>
+    <dt>Clause playbook compliance</dt>
+    <dd>Divide matched rules by applicable required rules, multiply by 100 and round. A saved value that cannot be read as a number can skip a numeric comparison.</dd>
+    <dt>Extraction confidence</dt>
+    <dd>Local extraction uses detected clause coverage. Contract ingestion can raise this score by blending clause coverage and detected deal facts equally. AI extraction displays provider-reported confidence. Review important terms against the source document.</dd>
+    <dt>Licence utilisation</dt>
+    <dd>Divide used seats by paid seats, multiply by 100 and round. An empty used-seat input can be treated as zero in this calculation. Check the input and its source before acting on the result.</dd>
+    <dt>Source confidence and licence forecast</dt>
+    <dd>Source confidence is a connector-type label and can appear on simulated data. Forecast confidence adds a demand buffer of 2% for High, 8% for Medium, or 15% for Low.</dd>
+  </dl>
+</dialog>
+<script>
+  document.addEventListener('click', event => {
+    if (event.target instanceof Element && event.target.closest('[data-score-methodology]')) {
+      document.getElementById('score-methodology').showModal();
+    }
+  });
 </script>
 </body>
 </html>
