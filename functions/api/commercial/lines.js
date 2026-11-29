@@ -1,6 +1,7 @@
-import {json,requireEntitledRole} from '../../_shared/util.js';
+import {json} from '../../_shared/util.js';
+import {requireCommercialOwner} from '../../_shared/commercial-owner.js';
 export async function onRequestPost({request,env}){
- const g=await requireEntitledRole(request,env,'admin');if(g.response)return g.response;
+ const g=await requireCommercialOwner(request,env);if(g.response)return g.response;
  let b;try{b=await request.json()}catch{return json({error:'bad_json'},400)}
  if(typeof b?.contractId!=='string'||typeof b.skuId!=='string'||typeof b.quantity!=='string'||!/^\d{1,9}(\.\d{1,6})?$/.test(b.quantity)||Number(b.quantity)<=0||!Number.isSafeInteger(b.unitPriceMinor)||b.unitPriceMinor<0||typeof b.currency!=='string'||! /^[A-Z]{3}$/.test(b.currency)||!['monthly','annual','one_time','usage','custom'].includes(b.billingPeriod))return json({error:'invalid_line'},400);
  const a=g.membership.account_id,id=crypto.randomUUID(),reseller=b.resellerId??null;

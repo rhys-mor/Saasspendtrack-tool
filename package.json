@@ -13,7 +13,7 @@
     "test:e2e:local": "node tests/e2e/local.mjs",
     "test:e2e:live": "node tests/e2e/live.mjs",
     "test:e2e:authenticate": "node tests/e2e/authenticate.mjs",
-    "test:hardening": "node tests/payment-policy.mjs && node tests/legacy-payment-reconciliation.mjs && node tests/session-token.mjs && node tests/auth-retention.mjs && node tests/governance-routing.mjs && node tests/commercial-rollup.mjs && node tests/governance-deadlines.mjs && node tests/employee-intelligence.mjs && node tests/renewal-planner.mjs && node tests/reporting.mjs && node tests/aop-foundations.mjs && node tests/aop-scenario.mjs && node tests/aop-compare.mjs && node tests/release-feature-gates.mjs && node tests/payment-notifications.mjs"
+    "test:hardening": "node tests/payment-policy.mjs && node tests/legacy-payment-reconciliation.mjs && node tests/session-token.mjs && node tests/auth-retention.mjs && node tests/governance-routing.mjs && node tests/commercial-rollup.mjs && node tests/governance-deadlines.mjs && node tests/employee-intelligence.mjs && node tests/renewal-planner.mjs && node tests/reporting.mjs && node tests/aop-foundations.mjs && node tests/aop-scenario.mjs && node tests/aop-compare.mjs && node tests/release-feature-gates.mjs && node tests/payment-notifications.mjs && node tests/owner-commercial.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
