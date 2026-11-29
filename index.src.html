@@ -422,20 +422,20 @@
   <!-- Contracts -->
   <section id="contracts" class="view">
     <div class="section-head">
-      <div><h2>Contract terms</h2><p class="page-sub">Ingest from any source: single paste, upload, or bulk drop. OCR fires automatically on scanned PDFs and images.</p></div>
+      <div><h2>Contract terms</h2><p class="page-sub">Paste contract text or upload PDFs, scans, and text files. Scanned pages use text recognition.</p></div>
       <div class="controls">
         <button id="sample-contract" class="icon-btn">Load sample</button>
-        <label class="icon-btn" for="contract-file" style="cursor:pointer">Upload .pdf / .txt</label>
-        <input type="file" id="contract-file" accept=".txt,.pdf,text/plain,application/pdf" hidden />
+        <label class="icon-btn" for="contract-file" style="cursor:pointer">Upload contract</label>
+        <input type="file" id="contract-file" accept=".txt,.md,.pdf,.png,.jpg,.jpeg,text/plain,application/pdf,image/png,image/jpeg" hidden />
       </div>
     </div>
 
     <div class="panel" style="margin-bottom:12px">
       <h2>Bulk ingestion</h2>
-      <p class="panel-sub">Drop many contracts at once. Text PDFs extract instantly; scanned PDFs and images trigger OCR (engine loads on first use, ~2 MB). Each contract becomes a draft subscription with every clause the engine can find already populated.</p>
+      <p class="panel-sub">Upload multiple contracts and review the extracted terms in your draft subscriptions. Text recognition runs when a file contains scans.</p>
       <div class="dropzone" id="bulk-drop">
         <input type="file" id="bulk-upload" accept=".txt,.md,.pdf,.png,.jpg,.jpeg,image/*,application/pdf,text/plain" multiple hidden />
-        <p><b>Drop PDFs, scans or images here</b> or <button class="link" type="button" onclick="document.getElementById(&apos;bulk-upload&apos;).click()">click to select</button>. We parse each one, run OCR if needed, and extract every clause from the taxonomy.</p>
+        <p><b>Drop PDFs, scans or images here</b> or <button class="link" type="button" onclick="document.getElementById(&apos;bulk-upload&apos;).click()">click to select</button>. Review the status of each file below.</p>
       </div>
       <div id="bulk-ocr-status" style="margin-top:10px;max-height:160px;overflow:auto;font-family:var(--mono)"></div>
     </div>

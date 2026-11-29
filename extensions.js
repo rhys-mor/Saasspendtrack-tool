@@ -353,66 +353,159 @@ function riskPillsFor(sub) {
 }
 
 /* ---------------------------------------------------------------- CONTRACT INGESTION v2 */
-let OCR_WORKER = null;
-async function loadTesseract() {
-  if (window.Tesseract) return window.Tesseract;
-  await new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-    s.onload = resolve; s.onerror = reject;
-    document.head.appendChild(s);
+let tesseractLoading;
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  tesseractLoading ||= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    script.onload = () => resolve(window.Tesseract);
+    script.onerror = () => {
+      script.remove();
+      reject(new Error('Text recognition could not load. Try again or paste the contract text.'));
+    };
+    document.head.appendChild(script);
+  }).catch(error => {
+    tesseractLoading = null;
+    throw error;
   });
-  return window.Tesseract;
-}
-async function pdfPagesToImages(file, maxPages = 6) {
-  const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
-  pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
-  const doc = await pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
-  const pages = [];
-  const n = Math.min(doc.numPages, maxPages);
-  for (let i = 1; i <= n; i++) {
-    const page = await doc.getPage(i);
-    const viewport = page.getViewport({ scale: 1.6 });
-    const canvas = document.createElement('canvas');
-    canvas.width = viewport.width; canvas.height = viewport.height;
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    pages.push(canvas.toDataURL('image/png'));
-  }
-  return pages;
-}
-async function ocrFile(file, onProgress) {
-  const T = await loadTesseract();
-  const update = m => onProgress && onProgress(m.status, Math.round((m.progress || 0) * 100));
-  update('loading engine', 5);
-  let images = [];
-  if (file.type.startsWith('image/')) images = [await file.arrayBuffer().then(b => new Blob([b], { type: file.type }))];
-  else if (file.type === 'application/pdf') {
-    update('rendering pdf pages', 10);
-    try { images = await pdfPagesToImages(file); } catch (e) { return { ok: false, error: 'Could not render PDF for OCR: ' + e.message }; }
-  }
-  if (!images.length) return { ok: false, error: 'Unsupported file type for OCR' };
-  let text = '';
-  for (let i = 0; i < images.length; i++) {
-    update(`ocr page ${i + 1}/${images.length}`, 20 + Math.round((i / images.length) * 70));
-    const r = await T.recognize(images[i], 'eng', { logger: () => {} });
-    text += '\n\n' + r.data.text;
-  }
-  update('done', 100);
-  return { ok: true, text };
+  return tesseractLoading;
 }
 
-/* Bulk ingestion stage: uses existing stagedImports where possible, but adds
-   per-file OCR fallback when text extraction returns nothing readable. */
-async function readAndOcrIfNeeded(file, onProgress) {
+function pdfTextLines(items) {
+  let previous;
+  let text = '';
+  for (const item of items) {
+    if (typeof item.str !== 'string') continue;
+    if (previous) {
+      const [, , , , x, y] = item.transform;
+      const [, , , , previousX, previousY] = previous.transform;
+      const height = Math.max(item.height, previous.height, 1);
+      if (previous.hasEOL || Math.abs(y - previousY) > height * 0.4) text += '\n';
+      else if (x - previousX - previous.width > height * 0.8) text += '  ';
+    }
+    text += item.str;
+    previous = item;
+  }
+  return text.trim();
+}
+
+function hasReadableContractText(text) {
+  // Preserve numeric tables and non-English text. Replacement glyphs do not count.
+  const visible = text.replace(/\s/g, '');
+  return (visible.match(/[\p{L}\p{N}]/gu) || []).length > visible.length / 3;
+}
+
+async function readContractUpload(file, onProgress = () => {}, includePdf = false) {
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const isImage = /^image\//.test(file.type) || /\.(png|jpe?g)$/i.test(file.name);
+  if (!isPdf && !isImage) {
+    if (!/^text\//.test(file.type) && !/\.(txt|md)$/i.test(file.name)) {
+      throw new Error('Choose a PDF, image, or plain-text contract.');
+    }
+    const text = await file.text();
+    if (!text.trim()) throw new Error('The contract file is empty.');
+    return { text, ocrUsed: false, pdfOpts: null };
+  }
+
+  let worker;
+  let loadingTask;
+  const recognize = async image => {
+    if (!worker) {
+      const tesseract = await loadTesseract();
+      worker = await tesseract.createWorker('eng');
+    }
+    const result = await worker.recognize(image);
+    return result.data.text.trim();
+  };
+
   try {
-    const existing = await readContractFile(file);
-    const text = (existing && existing.text) || '';
-    const printable = text.replace(/[^\x20-\x7E]/g, '').length;
-    if (printable >= 200) return { text, ocrUsed: false };
-  } catch (_) { /* fall through to OCR */ }
-  const r = await ocrFile(file, onProgress);
-  if (!r.ok) throw new Error(r.error);
-  return { text: r.text, ocrUsed: true };
+    if (!isPdf) {
+      onProgress('Reading image text', 0);
+      const text = await recognize(file);
+      if (!hasReadableContractText(text)) throw new Error('No readable text found. Try a clearer scan.');
+      return { text, ocrUsed: true, pdfOpts: null };
+    }
+
+    const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+    const bytes = await file.arrayBuffer();
+    const pdfOpts = includePdf && bytes.byteLength <= 12 * 1024 * 1024
+      ? { pdfBase64: arrayBufferToBase64(bytes), mediaType: 'application/pdf' }
+      : null;
+    loadingTask = pdfjs.getDocument({ data: bytes, isEvalSupported: false, stopAtErrors: true });
+    const doc = await loadingTask.promise;
+    const pages = [];
+    const ocrPages = [];
+    for (let number = 1; number <= doc.numPages; number++) {
+      onProgress(`Reading page ${number} of ${doc.numPages}`, Math.floor((number - 1) / doc.numPages * 100));
+      const page = await doc.getPage(number);
+      try {
+        const nativeText = pdfTextLines((await page.getTextContent()).items);
+        const { fnArray, argsArray } = await page.getOperatorList();
+        const hasNativeText = hasReadableContractText(nativeText);
+        const hasImage = fnArray.some((op, i) => {
+          // Skip small decorative rasters on pages that already contain text.
+          const args = argsArray[i];
+          if (op === pdfjs.OPS.paintImageXObject)
+            return Math.min(args[1], args[2]) >= 100 && Math.max(args[1], args[2]) >= 300;
+          if (op === pdfjs.OPS.paintInlineImageXObject)
+            return Math.min(args[0].width, args[0].height) >= 100 && Math.max(args[0].width, args[0].height) >= 300;
+          return false;
+        });
+        if (fnArray.length === 0 && !nativeText) continue;
+        if (hasNativeText && !hasImage) {
+          pages.push(nativeText);
+          continue;
+        }
+
+        onProgress(`Recognizing text on page ${number} of ${doc.numPages}`, Math.floor((number - 1) / doc.numPages * 100));
+        const original = page.getViewport({ scale: 1 });
+        const scale = Math.min(2, 3000 / Math.max(original.width, original.height));
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const context = canvas.getContext('2d');
+        let recognized;
+        try {
+          await page.render({ canvasContext: context, viewport }).promise;
+          if (!nativeText && !hasImage) {
+            const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+            // PDF pages can contain setup operators even when nothing is visible.
+            if (!data.some((channel, i) => i % 4 !== 3 && channel < 250)) continue;
+          }
+          recognized = await recognize(canvas);
+        } finally {
+          canvas.width = canvas.height = 0;
+        }
+        if (!hasReadableContractText(recognized)) {
+          throw new Error('No readable scan text found. Use a clearer scan or paste the contract text.');
+        }
+        ocrPages.push(number);
+        if (!hasNativeText) {
+          pages.push(recognized);
+          continue;
+        }
+        const normalize = value => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+        const normalizedNative = normalize(nativeText);
+        const extra = recognized.split('\n').filter(line => {
+          const normalized = normalize(line);
+          return normalized && !normalizedNative.includes(normalized);
+        });
+        pages.push([nativeText, ...extra].join('\n'));
+      } catch (error) {
+        throw new Error(`Page ${number} of ${doc.numPages}: ${error.message}`);
+      } finally {
+        page.cleanup();
+      }
+    }
+    if (!pages.length) throw new Error('No readable text found in the PDF.');
+    onProgress(`${doc.numPages} pages read`, 100);
+    return { text: pages.join('\n\n'), ocrUsed: ocrPages.length > 0, pdfOpts, pageCount: doc.numPages, ocrPages };
+  } finally {
+    await Promise.allSettled([loadingTask?.destroy(), worker?.terminate()]);
+  }
 }
 
 /* ---------------------------------------------------------------- RENDER: Contracts v2 */
@@ -811,7 +904,7 @@ async function bulkContractUpload(files) {
   for (const file of files) {
     const bar = document.createElement('div'); bar.textContent = '• ' + file.name + ' - reading…'; status.appendChild(bar);
     try {
-      const { text, ocrUsed } = await readAndOcrIfNeeded(file, (stage, pct) => { bar.textContent = `• ${file.name} - ${stage} (${pct}%)`; });
+      const { text, ocrUsed } = await readContractUpload(file, (stage, pct) => { bar.textContent = `• ${file.name} - ${stage} (${pct}%)`; });
       const ex = deepExtract(text);
       const name = file.name.replace(/\.(pdf|txt|png|jpg|jpeg)$/i, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
       const existing = state.subscriptions.find(s => s.name.toLowerCase() === name.toLowerCase());

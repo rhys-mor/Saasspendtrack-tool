@@ -3182,23 +3182,23 @@ body:has(.ob-checklist) .ob-help { bottom: calc(20px + 68px); }
   <!-- Contracts -->
   <section id="contracts" class="view">
     <div class="section-head">
-      <div><h2>Contract terms</h2><p class="page-sub">Ingest from any source: single paste, upload, or bulk drop. OCR fires automatically on scanned PDFs and images.</p></div>
+      <div><h2>Contract terms</h2><p class="page-sub">Paste contract text or upload PDFs, scans, and text files. Scanned pages use text recognition.</p></div>
       <div class="controls">
         <label class="ai-extract-toggle" title="When on, contract text is sent to your /api/extract backend for AI extraction. When off, the built-in reader runs entirely in your browser.">
           <input type="checkbox" id="ai-extract-toggle"/> <span>AI extraction</span>
         </label>
         <button id="sample-contract" class="icon-btn">Load sample</button>
-        <label class="icon-btn" for="contract-file" style="cursor:pointer">Upload .pdf / .txt</label>
-        <input type="file" id="contract-file" accept=".txt,.pdf,text/plain,application/pdf" hidden />
+        <label class="icon-btn" for="contract-file" style="cursor:pointer">Upload contract</label>
+        <input type="file" id="contract-file" accept=".txt,.md,.pdf,.png,.jpg,.jpeg,text/plain,application/pdf,image/png,image/jpeg" hidden />
       </div>
     </div>
 
     <div class="panel" style="margin-bottom:12px">
       <h2>Bulk ingestion</h2>
-      <p class="panel-sub">Drop many contracts at once. Text PDFs extract instantly; scanned PDFs and images trigger OCR (engine loads on first use, ~2 MB). Each contract becomes a draft subscription with every clause the engine can find already populated.</p>
+      <p class="panel-sub">Upload multiple contracts and review the extracted terms in your draft subscriptions. Text recognition runs when a file contains scans.</p>
       <div class="dropzone" id="bulk-drop">
         <input type="file" id="bulk-upload" accept=".txt,.md,.pdf,.png,.jpg,.jpeg,image/*,application/pdf,text/plain" multiple hidden />
-        <p><b>Drop PDFs, scans or images here</b> or <button class="link" type="button" onclick="document.getElementById(&apos;bulk-upload&apos;).click()">click to select</button>. We parse each one, run OCR if needed, and extract every clause from the taxonomy.</p>
+        <p><b>Drop PDFs, scans or images here</b> or <button class="link" type="button" onclick="document.getElementById(&apos;bulk-upload&apos;).click()">click to select</button>. Review the status of each file below.</p>
       </div>
       <div id="bulk-ocr-status" style="margin-top:10px;max-height:160px;overflow:auto;font-family:var(--mono)"></div>
     </div>
@@ -6408,25 +6408,18 @@ function parseFilename(name) {
   return { vendor, base };
 }
 
-async function readContractFile(f) {
-  const isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
-  if (isPdf) {
-    try {
-      return { file: f, text: await extractTextFromPdf(await f.arrayBuffer()), error: null };
-    } catch (e) {
-      return { file: f, text: '', error: e.message };
-    }
+async function readContractFile(file) {
+  try {
+    const { text } = await readContractUpload(file);
+    return { file, text, error: null };
+  } catch (error) {
+    return { file, text: '', error: error.message };
   }
-  return new Promise((res) => {
-    const r = new FileReader();
-    r.onload = () => res({ file: f, text: r.result, error: null });
-    r.onerror = () => res({ file: f, text: '', error: 'File read failed' });
-    r.readAsText(f);
-  });
 }
 
 async function stageContractFiles(files) {
-  const results = await Promise.all([...files].map(readContractFile));
+  const results = [];
+  for (const file of files) results.push(await readContractFile(file));
   results.forEach(({ file, text, error }) => {
     const { vendor } = parseFilename(file.name);
     if (error) {
@@ -6721,116 +6714,6 @@ function exportErpCsv() {
   });
   const csv = [headers, ...rows].map(r => r.map(csvEscape).join(',')).join('\n');
   downloadFile('erp-ready-vendors.csv', csv, 'text/csv;charset=utf-8');
-}
-
-// -------- PDF text extraction --------
-// Lightweight browser-side PDF text extractor. Uses DecompressionStream to
-// inflate FlateDecode streams and pulls text from PDF content operators.
-// Works for text-based PDFs (most e-signed / native-exported contracts);
-// scanned images need OCR and we bail with a helpful error.
-
-async function inflateBytes(bytes) {
-  const blob = new Blob([bytes]);
-  const stream = blob.stream().pipeThrough(new DecompressionStream('deflate'));
-  const reader = stream.getReader();
-  const chunks = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value); total += value.length;
-  }
-  const out = new Uint8Array(total);
-  let pos = 0;
-  for (const c of chunks) { out.set(c, pos); pos += c.length; }
-  return out;
-}
-
-function decodePdfStringLit(s) {
-  return s
-    .replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\t/g, '\t')
-    .replace(/\\b/g, '\b').replace(/\\f/g, '\f')
-    .replace(/\\\(/g, '(').replace(/\\\)/g, ')').replace(/\\\\/g, '\\')
-    .replace(/\\(\d{1,3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)));
-}
-
-function decodePdfHex(hex) {
-  hex = hex.replace(/\s+/g, '');
-  if (hex.length % 2) hex += '0';
-  let str = '';
-  for (let i = 0; i < hex.length; i += 2) str += String.fromCharCode(parseInt(hex.substr(i, 2), 16));
-  return str;
-}
-
-function extractPdfOperators(content) {
-  const out = [];
-  // Text-showing operators: Tj, TJ, ', "
-  // Case (a): (literal) Tj  or  (literal) '  or  (literal) "
-  const litRe = /\(((?:\\[\s\S]|[^\\()])*)\)\s*(?:Tj|TJ|'|")/g;
-  let m;
-  while ((m = litRe.exec(content))) out.push(decodePdfStringLit(m[1]));
-  // Case (b): [ (a) 25 (b) -10 (c) ] TJ
-  const arrRe = /\[([\s\S]*?)\]\s*TJ/g;
-  while ((m = arrRe.exec(content))) {
-    const inner = m[1];
-    const innerLit = /\(((?:\\[\s\S]|[^\\()])*)\)/g;
-    const innerHex = /<([0-9A-Fa-f\s]+)>/g;
-    let sm;
-    while ((sm = innerLit.exec(inner))) out.push(decodePdfStringLit(sm[1]));
-    while ((sm = innerHex.exec(inner))) out.push(decodePdfHex(sm[1]));
-  }
-  // Case (c): <hex> Tj
-  const hexRe = /<([0-9A-Fa-f\s]+)>\s*(?:Tj|'|")/g;
-  while ((m = hexRe.exec(content))) out.push(decodePdfHex(m[1]));
-  return out.join(' ');
-}
-
-async function extractTextFromPdf(arrayBuffer) {
-  const bytes = new Uint8Array(arrayBuffer);
-  if (!(bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46)) {
-    throw new Error('Not a PDF file (missing %PDF header)');
-  }
-  // Latin-1 view of the binary - every byte becomes one JS char so regex works
-  let raw = '';
-  const CHUNK = 65536;
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    raw += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
-  }
-
-  const parts = [];
-  const streamRe = /stream[\r\n]+([\s\S]*?)[\r\n]+endstream/g;
-  let m;
-  while ((m = streamRe.exec(raw))) {
-    // Find the object dictionary preceding this stream
-    const dictEnd = m.index;
-    const dictStart = raw.lastIndexOf('<<', dictEnd);
-    const dict = dictStart >= 0 ? raw.slice(dictStart, dictEnd) : '';
-    let body = m[1];
-    if (/\/Filter\s*(?:\/FlateDecode|\[\s*\/FlateDecode)/.test(dict) || /\/FlateDecode/.test(dict)) {
-      try {
-        const buf = new Uint8Array(body.length);
-        for (let i = 0; i < body.length; i++) buf[i] = body.charCodeAt(i) & 0xff;
-        const infl = await inflateBytes(buf);
-        body = '';
-        for (let i = 0; i < infl.length; i += CHUNK) {
-          body += String.fromCharCode.apply(null, infl.subarray(i, i + CHUNK));
-        }
-      } catch (_) { continue; } // skip streams we can't decompress
-    } else if (/\/Filter\s*\//.test(dict) && !/\/FlateDecode/.test(dict)) {
-      // Non-Flate filter (LZW / DCT / JBIG2) - image or exotic, skip
-      continue;
-    }
-    if (/Tj|TJ|'|"/.test(body)) {
-      parts.push(extractPdfOperators(body));
-    }
-  }
-
-  let text = parts.join('\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
-
-  if (!text || text.length < 40) {
-    throw new Error("Couldn't extract text - the PDF may be a scanned image or use unsupported encoding. Try copying the text into the box, or use a text-based export.");
-  }
-  return text;
 }
 
 // -------- contract extractor --------
@@ -7429,80 +7312,40 @@ document.addEventListener('DOMContentLoaded', () => {
     const f = e.target.files[0]; if (!f) return;
     e.target.value = '';
     const textarea = document.getElementById('contract-text');
-    const isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
     setContractProcessing(`Reading "${f.name}"…`);
-    let text = '';
-    let pdfOpts = null;
-    if (isPdf) {
-      textarea.value = 'Reading PDF…';
-      try {
-        const buf = await f.arrayBuffer();
-        text = await extractTextFromPdf(buf);
-        textarea.value = text;
-        // Keep the raw PDF (under ~12 MB) so AI extraction can read it natively
-        // - tables and scanned pages included - instead of our flattened text.
-        if (buf.byteLength <= 12 * 1024 * 1024) {
-          try { pdfOpts = { pdfBase64: arrayBufferToBase64(buf), mediaType: 'application/pdf' }; } catch (_) {}
-        }
-      } catch (err) {
-        textarea.value = '';
-        clearContractProcessing();
-        alert('PDF parsing failed: ' + err.message);
-        return;
-      }
-    } else {
-      text = await f.text();
-      textarea.value = text;
-    }
-    // Some PDFs (custom-encoded or scanned fonts) extract as gibberish in the
-    // browser. Don't dump that into the review panel - show a note instead. The
-    // AI path still reads the PDF natively; the regex reader would just fail.
-    if (isGarbledText(text)) {
-      const fixed = degarbleText(text);
-      if (fixed && !isGarbledText(fixed)) {
-        // Constant-offset font garble - repaired in the browser.
-        text = fixed; textarea.value = fixed;
-        renderExtract(extractContract(fixed));
-        toast('Recovered text from an encoded PDF font layer.', 'ok');
-      } else {
-        const note = aiExtractEnabled()
-          ? "This PDF's embedded text is garbled in the browser (custom-encoded or scanned font), so the preview below is skipped. AI extraction read the PDF itself - see the draft in the register above."
-          : "This PDF's embedded text can't be read as clean text in the browser (custom-encoded or scanned font). Turn on AI extraction (top right) to read the PDF natively, or paste the text manually.";
-        textarea.value = note;
-        const er = document.getElementById('extract-results');
-        if (er) er.innerHTML = `<p class="empty" style="padding:20px 0;font-size:13px">${note}</p>`;
-      }
-    } else {
-      renderExtract(extractContract(text));
-    }
+    textarea.value = '';
     // Persist it so the uploaded contract actually shows up - in Contract
     // terms and in the Subscriptions register - instead of only living in
     // the ephemeral "Extracted terms" panel. A single upload used to do
     // nothing but fill that panel, so with no subscription to attach to
     // (e.g. a brand-new workspace from onboarding) the contract vanished.
     try {
+      const { text, ocrUsed, pdfOpts } = await readContractUpload(f, stage => setContractProcessing(stage), true);
+      textarea.value = text;
+      renderExtract(extractContract(text));
       setContractProcessing(pdfOpts ? (aiExtractEnabled() ? `Reading "${f.name}" with AI…` : `Reading "${f.name}"…`) : (aiExtractEnabled() ? 'Extracting with AI…' : 'Extracting contract terms…'));
       const sourceHash = _quickHash(pdfOpts ? pdfOpts.pdfBase64.slice(0, 200000) : text.slice(0, 200000));
       const opts = Object.assign({ sourceHash }, pdfOpts || {});
-      const { sub, isNew, source, duplicate } = await ingestContractSmart(text, f.name, false, opts);
+      const { sub, isNew, source, duplicate } = await ingestContractSmart(text, f.name, ocrUsed, opts);
       // Store the original PDF so it can be downloaded from the contract later.
       if (pdfOpts && sub && duplicate !== 'exact') {
         sub.hasPdf = true; sub.pdfName = f.name;
         try { await savePdfForSub(sub.id, pdfOpts.pdfBase64, f.name); } catch (_) {}
       }
       save(); renderAll();
-      const tag = source === 'ai' ? ' (AI)' : '';
+      const tag = [source === 'ai' && 'AI', ocrUsed && 'OCR'].filter(Boolean).join(', ');
       let msg;
       if (duplicate === 'exact') msg = `That's an exact duplicate of "${sub.name}" - already on file, nothing changed.`;
-      else if (duplicate === 'name') msg = `Updated "${sub.name}"${tag} - a contract for this vendor was already on file.`;
-      else msg = `Saved "${sub.name}"${tag} as a draft. Review its cost and renewal in Subscriptions.`;
+      else if (duplicate === 'name') msg = `Updated "${sub.name}"${tag ? ` (${tag})` : ''} - a contract for this vendor was already on file.`;
+      else msg = `Saved "${sub.name}"${tag ? ` (${tag})` : ''} as a draft. Review its cost and renewal in Subscriptions.`;
       toast(msg, duplicate === 'exact' ? 'info' : 'ok');
-      if (isGarbledText(text) || duplicate) {
+      if (duplicate) {
         const er = document.getElementById('extract-results');
         if (er) er.innerHTML = `<p class="empty" style="padding:20px 0;font-size:13px">${escapeHtml(msg)}</p>`;
       }
     } catch (err) {
       const er = document.getElementById('extract-results');
+      renderExtract(extractContract(''));
       if (er) er.innerHTML = `<p class="empty" style="padding:20px 0;font-size:13px">Couldn't process that contract: ${escapeHtml((err && err.message) || String(err))}</p>`;
     } finally {
       clearContractProcessing();
@@ -8009,66 +7852,159 @@ function riskPillsFor(sub) {
 }
 
 /* ---------------------------------------------------------------- CONTRACT INGESTION v2 */
-let OCR_WORKER = null;
-async function loadTesseract() {
-  if (window.Tesseract) return window.Tesseract;
-  await new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-    s.onload = resolve; s.onerror = reject;
-    document.head.appendChild(s);
+let tesseractLoading;
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  tesseractLoading ||= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    script.onload = () => resolve(window.Tesseract);
+    script.onerror = () => {
+      script.remove();
+      reject(new Error('Text recognition could not load. Try again or paste the contract text.'));
+    };
+    document.head.appendChild(script);
+  }).catch(error => {
+    tesseractLoading = null;
+    throw error;
   });
-  return window.Tesseract;
-}
-async function pdfPagesToImages(file, maxPages = 6) {
-  const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
-  pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
-  const doc = await pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
-  const pages = [];
-  const n = Math.min(doc.numPages, maxPages);
-  for (let i = 1; i <= n; i++) {
-    const page = await doc.getPage(i);
-    const viewport = page.getViewport({ scale: 1.6 });
-    const canvas = document.createElement('canvas');
-    canvas.width = viewport.width; canvas.height = viewport.height;
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    pages.push(canvas.toDataURL('image/png'));
-  }
-  return pages;
-}
-async function ocrFile(file, onProgress) {
-  const T = await loadTesseract();
-  const update = m => onProgress && onProgress(m.status, Math.round((m.progress || 0) * 100));
-  update('loading engine', 5);
-  let images = [];
-  if (file.type.startsWith('image/')) images = [await file.arrayBuffer().then(b => new Blob([b], { type: file.type }))];
-  else if (file.type === 'application/pdf') {
-    update('rendering pdf pages', 10);
-    try { images = await pdfPagesToImages(file); } catch (e) { return { ok: false, error: 'Could not render PDF for OCR: ' + e.message }; }
-  }
-  if (!images.length) return { ok: false, error: 'Unsupported file type for OCR' };
-  let text = '';
-  for (let i = 0; i < images.length; i++) {
-    update(`ocr page ${i + 1}/${images.length}`, 20 + Math.round((i / images.length) * 70));
-    const r = await T.recognize(images[i], 'eng', { logger: () => {} });
-    text += '\n\n' + r.data.text;
-  }
-  update('done', 100);
-  return { ok: true, text };
+  return tesseractLoading;
 }
 
-/* Bulk ingestion stage: uses existing stagedImports where possible, but adds
-   per-file OCR fallback when text extraction returns nothing readable. */
-async function readAndOcrIfNeeded(file, onProgress) {
+function pdfTextLines(items) {
+  let previous;
+  let text = '';
+  for (const item of items) {
+    if (typeof item.str !== 'string') continue;
+    if (previous) {
+      const [, , , , x, y] = item.transform;
+      const [, , , , previousX, previousY] = previous.transform;
+      const height = Math.max(item.height, previous.height, 1);
+      if (previous.hasEOL || Math.abs(y - previousY) > height * 0.4) text += '\n';
+      else if (x - previousX - previous.width > height * 0.8) text += '  ';
+    }
+    text += item.str;
+    previous = item;
+  }
+  return text.trim();
+}
+
+function hasReadableContractText(text) {
+  // Preserve numeric tables and non-English text. Replacement glyphs do not count.
+  const visible = text.replace(/\s/g, '');
+  return (visible.match(/[\p{L}\p{N}]/gu) || []).length > visible.length / 3;
+}
+
+async function readContractUpload(file, onProgress = () => {}, includePdf = false) {
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const isImage = /^image\//.test(file.type) || /\.(png|jpe?g)$/i.test(file.name);
+  if (!isPdf && !isImage) {
+    if (!/^text\//.test(file.type) && !/\.(txt|md)$/i.test(file.name)) {
+      throw new Error('Choose a PDF, image, or plain-text contract.');
+    }
+    const text = await file.text();
+    if (!text.trim()) throw new Error('The contract file is empty.');
+    return { text, ocrUsed: false, pdfOpts: null };
+  }
+
+  let worker;
+  let loadingTask;
+  const recognize = async image => {
+    if (!worker) {
+      const tesseract = await loadTesseract();
+      worker = await tesseract.createWorker('eng');
+    }
+    const result = await worker.recognize(image);
+    return result.data.text.trim();
+  };
+
   try {
-    const existing = await readContractFile(file);
-    const text = (existing && existing.text) || '';
-    const printable = text.replace(/[^\x20-\x7E]/g, '').length;
-    if (printable >= 200) return { text, ocrUsed: false };
-  } catch (_) { /* fall through to OCR */ }
-  const r = await ocrFile(file, onProgress);
-  if (!r.ok) throw new Error(r.error);
-  return { text: r.text, ocrUsed: true };
+    if (!isPdf) {
+      onProgress('Reading image text', 0);
+      const text = await recognize(file);
+      if (!hasReadableContractText(text)) throw new Error('No readable text found. Try a clearer scan.');
+      return { text, ocrUsed: true, pdfOpts: null };
+    }
+
+    const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+    const bytes = await file.arrayBuffer();
+    const pdfOpts = includePdf && bytes.byteLength <= 12 * 1024 * 1024
+      ? { pdfBase64: arrayBufferToBase64(bytes), mediaType: 'application/pdf' }
+      : null;
+    loadingTask = pdfjs.getDocument({ data: bytes, isEvalSupported: false, stopAtErrors: true });
+    const doc = await loadingTask.promise;
+    const pages = [];
+    const ocrPages = [];
+    for (let number = 1; number <= doc.numPages; number++) {
+      onProgress(`Reading page ${number} of ${doc.numPages}`, Math.floor((number - 1) / doc.numPages * 100));
+      const page = await doc.getPage(number);
+      try {
+        const nativeText = pdfTextLines((await page.getTextContent()).items);
+        const { fnArray, argsArray } = await page.getOperatorList();
+        const hasNativeText = hasReadableContractText(nativeText);
+        const hasImage = fnArray.some((op, i) => {
+          // Skip small decorative rasters on pages that already contain text.
+          const args = argsArray[i];
+          if (op === pdfjs.OPS.paintImageXObject)
+            return Math.min(args[1], args[2]) >= 100 && Math.max(args[1], args[2]) >= 300;
+          if (op === pdfjs.OPS.paintInlineImageXObject)
+            return Math.min(args[0].width, args[0].height) >= 100 && Math.max(args[0].width, args[0].height) >= 300;
+          return false;
+        });
+        if (fnArray.length === 0 && !nativeText) continue;
+        if (hasNativeText && !hasImage) {
+          pages.push(nativeText);
+          continue;
+        }
+
+        onProgress(`Recognizing text on page ${number} of ${doc.numPages}`, Math.floor((number - 1) / doc.numPages * 100));
+        const original = page.getViewport({ scale: 1 });
+        const scale = Math.min(2, 3000 / Math.max(original.width, original.height));
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const context = canvas.getContext('2d');
+        let recognized;
+        try {
+          await page.render({ canvasContext: context, viewport }).promise;
+          if (!nativeText && !hasImage) {
+            const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+            // PDF pages can contain setup operators even when nothing is visible.
+            if (!data.some((channel, i) => i % 4 !== 3 && channel < 250)) continue;
+          }
+          recognized = await recognize(canvas);
+        } finally {
+          canvas.width = canvas.height = 0;
+        }
+        if (!hasReadableContractText(recognized)) {
+          throw new Error('No readable scan text found. Use a clearer scan or paste the contract text.');
+        }
+        ocrPages.push(number);
+        if (!hasNativeText) {
+          pages.push(recognized);
+          continue;
+        }
+        const normalize = value => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+        const normalizedNative = normalize(nativeText);
+        const extra = recognized.split('\n').filter(line => {
+          const normalized = normalize(line);
+          return normalized && !normalizedNative.includes(normalized);
+        });
+        pages.push([nativeText, ...extra].join('\n'));
+      } catch (error) {
+        throw new Error(`Page ${number} of ${doc.numPages}: ${error.message}`);
+      } finally {
+        page.cleanup();
+      }
+    }
+    if (!pages.length) throw new Error('No readable text found in the PDF.');
+    onProgress(`${doc.numPages} pages read`, 100);
+    return { text: pages.join('\n\n'), ocrUsed: ocrPages.length > 0, pdfOpts, pageCount: doc.numPages, ocrPages };
+  } finally {
+    await Promise.allSettled([loadingTask?.destroy(), worker?.terminate()]);
+  }
 }
 
 /* ---------------------------------------------------------------- RENDER: Contracts v2 */
@@ -8200,15 +8136,9 @@ async function uploadSignedMsa(subId) {
   inp.type = 'file'; inp.accept = '.pdf,.txt,application/pdf,text/plain';
   inp.onchange = async () => {
     const f = inp.files && inp.files[0]; if (!f) return;
-    const isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
     setContractProcessing(`Reading signed MSA "${f.name}"…`);
     try {
-      let text = '', pdfOpts = null;
-      const buf = await f.arrayBuffer();
-      if (isPdf) {
-        try { text = await extractTextFromPdf(buf); } catch (_) { text = ''; }
-        if (buf.byteLength <= 12 * 1024 * 1024) { try { pdfOpts = { pdfBase64: arrayBufferToBase64(buf), mediaType: 'application/pdf' }; } catch (_) {} }
-      } else { text = await f.text(); }
+      const { text, pdfOpts } = await readContractUpload(f, stage => setContractProcessing(stage), true);
       let clauses = null;
       if (aiExtractEnabled()) { const res = await aiExtractContract(text, pdfOpts || {}); if (res && res.data) clauses = aiDataToClauses(res.data); }
       if (!clauses) clauses = deepExtractToClauses(text);
@@ -9139,14 +9069,7 @@ async function bulkContractUpload(files) {
   for (const file of files) {
     const bar = document.createElement('div'); bar.textContent = '• ' + file.name + ' - reading…'; status.appendChild(bar);
     try {
-      const { text, ocrUsed } = await readAndOcrIfNeeded(file, (stage, pct) => { bar.textContent = `• ${file.name} - ${stage} (${pct}%)`; });
-      // For AI extraction, hand Claude the raw PDF (native tables/scans) when
-      // it's a PDF under ~12 MB; otherwise the extracted text is used.
-      let pdfOpts = null;
-      const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
-      if (isPdf) {
-        try { const buf = await file.arrayBuffer(); if (buf.byteLength <= 12 * 1024 * 1024) pdfOpts = { pdfBase64: arrayBufferToBase64(buf), mediaType: 'application/pdf' }; } catch (_) {}
-      }
+      const { text, ocrUsed, pdfOpts, pageCount } = await readContractUpload(file, (stage, pct) => { bar.textContent = `• ${file.name} - ${stage} (${pct}%)`; }, true);
       if (aiExtractEnabled()) bar.textContent = `• ${file.name} - reading with AI…`;
       const sourceHash = _quickHash(pdfOpts ? pdfOpts.pdfBase64.slice(0, 200000) : (text || '').slice(0, 200000));
       const opts = Object.assign({ sourceHash }, pdfOpts || {});
@@ -9155,7 +9078,7 @@ async function bulkContractUpload(files) {
       if (duplicate === 'exact') { bar.textContent = `⊘ ${file.name} → duplicate of ${sub.name} · skipped`; bar.style.color = 'var(--text-dim)'; }
       else {
         const conf = sub.contract && sub.contract.confidence != null ? sub.contract.confidence + '% confidence' : 'extracted';
-        bar.textContent = `✓ ${file.name} → ${sub.name} · ${conf}${source === 'ai' ? ' · AI' : ''}${ocrUsed ? ' · OCR' : ''}${duplicate === 'name' ? ' · updated existing' : ''}`;
+        bar.textContent = `✓ ${file.name} → ${sub.name} · ${conf}${pageCount ? ` · ${pageCount} pages read` : ''}${source === 'ai' ? ' · AI' : ''}${ocrUsed ? ' · OCR' : ''}${duplicate === 'name' ? ' · updated existing' : ''}`;
       }
     } catch (e) {
       bar.textContent = `✗ ${file.name} - ${e.message || e}`;
