@@ -203,6 +203,217 @@ function detectTables(text) {
   return tables.slice(0, 5);
 }
 
+/* ---------------------------------------------------------------- Contract pricing evidence */
+const CONTRACT_CURRENCY_CODES = new Set(Intl.supportedValuesOf('currency'));
+const CONTRACT_PRICE_COLUMNS = {
+  sku: ['sku', 'product code', 'item code', 'part number'],
+  product: ['product', 'description', 'item', 'service'],
+  period: ['year', 'period', 'term year', 'contract year', 'billing period'],
+  currency: ['currency', 'ccy', 'currency code'],
+  quantity: ['qty', 'quantity', 'seats', 'units', 'licenses', 'licences'],
+  unitPrice: ['unit price', 'unit cost', 'price per unit', 'price per seat'],
+  amount: ['total', 'extended', 'extended total', 'extended price', 'amount', 'line total', 'line amount', 'net amount', 'annual price', 'annual total'],
+};
+
+function contractPriceCells(line) {
+  const clean = line.trim().replace(/^\||\|$/g, '');
+  if (clean.includes('|')) return clean.split('|').map(value => value.trim());
+  if (clean.includes('\t')) return clean.split('\t').map(value => value.trim());
+  return clean.split(/ {2,}/).map(value => value.trim());
+}
+
+// PDF text normalization and OCR can collapse the spaces between columns.
+function collapsedContractPriceHeader(line) {
+  const aliases = Object.entries(CONTRACT_PRICE_COLUMNS).flatMap(([key, aliases]) =>
+    aliases.map(label => ({ label, key })));
+  aliases.sort((a, b) => b.label.length - a.label.length);
+  const columns = [];
+  let rest = line.trim().toLowerCase();
+  while (rest) {
+    const alias = aliases.find(({ label }) => rest === label || rest.startsWith(label + ' '));
+    if (!alias) return [];
+    columns.push(alias.key);
+    rest = rest.slice(alias.label.length).trimStart();
+  }
+  return new Set(columns).size === columns.length ? columns : [];
+}
+
+function collapsedContractPriceCells(line, columns) {
+  const parts = {
+    sku: '[A-Za-z0-9][A-Za-z0-9._/-]*',
+    period: '(?:Year[ \\t]+)?[0-9]{1,3}',
+    currency: '[A-Z]{3}|US\\$|CA\\$|NZ\\$|A\\$|[€£₹]',
+    quantity: '[0-9][0-9.,]*',
+    amount: '[0-9][0-9.,]*',
+    unitPrice: '[0-9][0-9.,]*',
+  };
+  if (!columns.every(column => parts[column])) return [];
+  const pattern = columns.map(column => '(' + parts[column] + ')').join('\\s+');
+  return line.trim().match(new RegExp('^' + pattern + '$', 'i'))?.slice(1) || [];
+}
+
+function contractCurrency(text) {
+  const code = String(text || '').trim().toUpperCase();
+  return CONTRACT_CURRENCY_CODES.has(code) ? code : ({ '€': 'EUR', '£': 'GBP', '₹': 'INR', 'US$': 'USD', 'CA$': 'CAD', 'A$': 'AUD', 'NZ$': 'NZD' })[code] || null;
+}
+
+function contractPriceNumber(text) {
+  // Preserve the source token. Accept one unambiguous decimal or grouping convention.
+  let value = String(text || '').trim().replace(/^(?:[A-Z]{3}\b|US\$|CA\$|NZ\$|A\$|[$€£₹])\s*|\s*[A-Z]{3}$/gi, '').trim();
+  if (/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(value)) value = value.replace(/,/g, '');
+  else if (/^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(value)) value = value.replace(/\./g, '').replace(',', '.');
+  else if (/^\d+,\d{1,2}$/.test(value)) value = value.replace(',', '.');
+  return /^\d+(?:\.\d{1,2})?$/.test(value) && Number(value) <= Number.MAX_SAFE_INTEGER / 100 ? Number(value) : null;
+}
+
+function contractPricingEvidence(text, workspaceCurrency) {
+  const lines = text.split(/\r?\n/);
+  const currencies = new Set();
+  const rows = [];
+  let header = null;
+  let pricingTable = false;
+  let additionalRows = 0;
+  const addRow = (cells, evidence) => {
+    const { sku, product, period, quantity, amount, unitPrice } = cells;
+    const tokenCurrency = value => contractCurrency(value?.match(/^(?:[A-Z]{3}\b|US\$|CA\$|NZ\$|A\$|[€£₹])|[A-Z]{3}$/i)?.[0]);
+    const codes = new Set([contractCurrency(cells.currency), tokenCurrency(amount), tokenCurrency(unitPrice)].filter(Boolean));
+    codes.forEach(code => currencies.add(code));
+    if (rows.length >= 120) { additionalRows++; return; }
+    rows.push({
+      sku: sku?.slice(0, 100) || null,
+      product: product?.slice(0, 120) || null,
+      period: period?.slice(0, 80) || null,
+      currency: codes.size === 1 ? [...codes][0] : null,
+      quantity: contractPriceNumber(quantity),
+      unitPrice: contractPriceNumber(unitPrice),
+      amount: contractPriceNumber(amount),
+      evidence: evidence.slice(0, 360),
+    });
+  };
+
+  for (const line of lines) {
+    let values = contractPriceCells(line);
+    const columns = values.length === 1 ? collapsedContractPriceHeader(line) :
+      values.map(value => Object.keys(CONTRACT_PRICE_COLUMNS).find(key => CONTRACT_PRICE_COLUMNS[key].includes(value.toLowerCase())));
+    if (columns.some(key => key === 'amount' || key === 'unitPrice') &&
+        columns.some(key => key === 'sku' || key === 'product' || key === 'period' || key === 'quantity')) {
+      header = columns;
+      pricingTable = true;
+      continue;
+    }
+    if (!line.trim() || /^\s*[|: -]+\s*$/.test(line)) continue;
+    if (!header || /^\s*(?:subtotal|grand total|total|tax|notes?|payment terms)\b/i.test(line)) {
+      header = null;
+      continue;
+    }
+    if (values.length !== header.length) {
+      const collapsed = collapsedContractPriceCells(line, header);
+      if (collapsed.length) values = collapsed;
+    }
+    if (values.length !== header.length) {
+      // Keep a visibly misaligned row for review without assigning values to the wrong columns.
+      if (values.length > 1 || /\d.*\d/.test(line)) addRow({}, line.trim());
+      else header = null;
+      continue;
+    }
+    const cells = Object.fromEntries(header.flatMap((key, i) => key ? [[key, values[i]]] : []));
+    if (cells.amount || cells.unitPrice || cells.quantity) addRow(cells, line.trim());
+  }
+
+  // Label/value blocks commonly survive OCR even when column spacing does not.
+  if (!pricingTable) {
+    for (let i = 0; i < lines.length; i++) {
+      const sku = lines[i].match(/^\s*(?:sku|product code)\s*:\s*(\S.*)$/i)?.[1];
+      if (!sku) continue;
+      const cells = { sku };
+      const evidence = [lines[i].trim()];
+      for (const line of lines.slice(i + 1, i + 8)) {
+        if (/^\s*(?:sku|product code)\s*:/i.test(line)) break;
+        const entry = line.match(/^\s*(currency|quantity|qty|seats|period|year|unit price|grand total|line total|total|amount)\s*:\s*(\S.*)$/i);
+        if (!entry) continue;
+        const label = entry[1].toLowerCase();
+        const key = label === 'currency' ? 'currency' : /qty|quantity|seats/.test(label) ? 'quantity'
+          : /period|year/.test(label) ? 'period' : label === 'unit price' ? 'unitPrice' : 'amount';
+        cells[key] = key === 'quantity' ? entry[2].replace(/\s+(?:seats|users|units)$/i, '') : entry[2];
+        evidence.push(line.trim());
+      }
+      if (cells.amount || cells.unitPrice || cells.quantity) addRow(cells, evidence.join('\n'));
+    }
+  }
+
+  const moneyCodes = /(?:\b(?:USD|EUR|GBP|CAD|AUD|NZD|INR|JPY|CHF|SGD|HKD|CNY|AED|SAR|SEK|NOK|DKK|PLN|BRL|MXN|ZAR)\b|US\$|CA\$|NZ\$|A\$|[€£₹])/gi;
+  for (const line of lines) {
+    if (!/\d/.test(line) && !/^\s*currency\s*:/i.test(line)) continue;
+    for (const match of line.matchAll(moneyCodes)) {
+      const before = line.slice(0, match.index), after = line.slice(match.index + match[0].length);
+      if (/^\s*[:=]?\s*\d/.test(after) || /\d\s*$/.test(before) || /^\s*currency\s*:\s*$/i.test(before)) {
+        currencies.add(contractCurrency(match[0]));
+      }
+    }
+  }
+  const hasRamp = /\byear\s+1\b/i.test(text) && /\byear\s+(?:[2-9]|\d{2,})\b/i.test(text) &&
+    /\b(?:fee|fees|price|pricing|total|amount)\b|[$€£₹]/i.test(text);
+  const needsReview = pricingTable || rows.length > 0 || hasRamp || currencies.size > 1 ||
+    [...currencies].some(code => code !== workspaceCurrency);
+  return needsReview ? { rows, currencies: [...currencies], additionalRows } : null;
+}
+
+function assessContractIngestion(text, workspaceCurrency = state.settings?.currency || 'USD') {
+  const pricing = contractPricingEvidence(text, workspaceCurrency);
+  const notices = extractNoticeCandidates(text);
+  const notice = notices.length > 1 ? { candidates: notices, confirmedDays: null } : null;
+  return pricing || notice ? { pricing, notice } : null;
+}
+
+function contractIngestionReviewHtml(review, canConfirm = false) {
+  if (!review) return '';
+  const pricing = review.pricing;
+  const notice = review.notice;
+  const currencies = Array.isArray(pricing?.currencies) ? pricing.currencies.filter(code => typeof code === 'string') : [];
+  const rows = Array.isArray(pricing?.rows) ? pricing.rows.filter(row => row && typeof row === 'object') : [];
+  const candidates = reviewedNoticeCandidates(notice);
+  const confirmedDays = candidates.some(candidate => candidate.days === notice.confirmedDays) ? notice.confirmedDays : null;
+  return `<section class="panel" style="margin-top:16px">
+    <h3>Extraction review</h3>
+    ${pricing ? `<h4>Pricing evidence</h4>
+      <p>Compare these values with the original. Pricing evidence is excluded from spend calculations.${currencies.length ? ' Detected currencies: ' + escapeHtml(currencies.join(', ')) + '.' : ''}</p>
+      ${rows.length ? `<div class="table-wrap"><table class="sub-table"><thead><tr>
+        <th>SKU / Product</th><th>Period</th><th>Currency</th><th>Quantity</th><th>Unit price</th><th>Line amount</th><th>Source text</th>
+      </tr></thead><tbody>${rows.map(row => `<tr>${[
+        [row.sku, row.product].filter(Boolean).join(' / '), row.period, row.currency, row.quantity, row.unitPrice, row.amount, row.evidence,
+      ].map(value => `<td>${escapeHtml(String(value ?? ''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+      : '<p>Review the pricing terms in the original document.</p>'}
+      ${Number.isSafeInteger(pricing.additionalRows) && pricing.additionalRows > 0 ? `<p>${pricing.additionalRows} more rows in the source document. Review the original for the full schedule.</p>` : ''}` : ''}
+    ${candidates.length ? `<h4>Notice period</h4>
+      <p>${confirmedDays == null ? 'Conflicting periods were found. The cancellation deadline is withheld until you confirm the applicable term.' : `Confirmed notice period: ${confirmedDays} days.`}</p>
+      <ul>${candidates.map(candidate => `<li><strong>${candidate.days} days</strong> · ${escapeHtml(candidate.snippet)}</li>`).join('')}</ul>
+      ${canConfirm ? `<form data-notice-review><label>Applicable notice (days) <select name="notice-days" required><option value="">Select a period</option>
+        ${candidates.map(candidate => `<option value="${candidate.days}"${candidate.days === confirmedDays ? ' selected' : ''}>${candidate.days} days</option>`).join('')}
+      </select></label> <button type="submit" class="primary">Confirm notice period</button></form>` : ''}` : ''}
+  </section>`;
+}
+
+function reviewedNoticeCandidates(notice) {
+  return Array.isArray(notice?.candidates)
+    ? notice.candidates.filter(candidate => Number.isSafeInteger(candidate?.days) && candidate.days > 0 && typeof candidate.snippet === 'string')
+    : [];
+}
+
+function bindContractIngestionReview(modal, sub) {
+  const notice = sub.contract?.ingestionReview?.notice;
+  if (!notice) return;
+  modal.querySelector('[data-notice-review]')?.addEventListener('submit', event => {
+    event.preventDefault();
+    const days = Number(event.currentTarget.elements.namedItem('notice-days').value);
+    if (!reviewedNoticeCandidates(notice).some(candidate => candidate.days === days)) return;
+    notice.confirmedDays = days;
+    sub.contract.noticeDays = days;
+    save();
+    renderAll();
+    openContractDetail(sub.id);
+  });
+}
+
 /* ---------------------------------------------------------------- deep extraction (all clauses) */
 const EXTRACTORS = {
   renewalType: extractRenewalType, noticePeriod: extractNoticePeriod, termLength: extractTermLength, priceCap: extractPriceCap,
@@ -551,7 +762,8 @@ function openContractDetail(id) {
   const c = sub.contract || {};
   const back = document.getElementById('contract-detail-modal');
   back.hidden = false;
-  back.querySelector('.modal').innerHTML = `
+  const modal = back.querySelector('.modal');
+  modal.innerHTML = `
     <h2>${escapeHtml(sub.name)} · Contract review</h2>
     <p class="contract-summary" style="margin-bottom:14px">${escapeHtml(sub.category || '')} · ${escapeHtml(sub.team || '')} · ${formatMoney(sub.cost)} ${sub.cycle} · renewal ${sub.renewal || '-'}</p>
     <div class="stat-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:16px">
@@ -578,10 +790,13 @@ function openContractDetail(id) {
       return `<div class="clause-card ${present ? '' : 'missing'}">
         <div class="clause-label">${cl.label}${cl.critical ? ' <span class="badge danger" style="margin-left:4px">critical</span>' : ''}</div>
         <div class="clause-value">${present ? escapeHtml(String(v)) : '<i>not detected</i>'}</div>
+        ${cl.id === 'renewal' && typeof c.renewalEvidence === 'string' ? `<p class="page-sub">${escapeHtml(c.renewalEvidence)}</p>` : ''}
       </div>`;
     }).join('')}</div>
     <div class="actions" style="margin-top:16px"><button type="button" class="primary" onclick="document.getElementById('contract-detail-modal').hidden = true">Close</button></div>
+    ${contractIngestionReviewHtml(c.ingestionReview, true)}
   `;
+  bindContractIngestionReview(modal, sub);
 }
 
 /* ---------------------------------------------------------------- RENDER: Risk Analytics */
@@ -906,8 +1121,9 @@ async function bulkContractUpload(files) {
     try {
       const { text, ocrUsed } = await readContractUpload(file, (stage, pct) => { bar.textContent = `• ${file.name} - ${stage} (${pct}%)`; });
       const ex = deepExtract(text);
+      const ingestionReview = assessContractIngestion(text);
       const name = file.name.replace(/\.(pdf|txt|png|jpg|jpeg)$/i, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
-      const existing = state.subscriptions.find(s => s.name.toLowerCase() === name.toLowerCase());
+      const existing = !ingestionReview && state.subscriptions.find(s => !s.contract?.ingestionReview && s.name.toLowerCase() === name.toLowerCase());
       const subId = existing ? existing.id : (() => {
         const s = { id: crypto.randomUUID(), name, cost: 0, cycle: 'yearly', category: '', team: '', renewal: null, notes: `Draft from contract ingest${ocrUsed ? ' (OCR)' : ''}`, url: '', active: true };
         state.subscriptions.push(s); return s.id;
@@ -917,6 +1133,7 @@ async function bulkContractUpload(files) {
       sub.contract = {
         renewalType: c.renewal?.value || null,
         autoRenew: c.renewal?.value === 'Auto-renew',
+        renewalEvidence: c.renewal?.snippet || null,
         noticeDays: c.notice?.days || null,
         termLength: c.term?.value || null,
         priceCapPct: c.priceCap?.pct ?? null,
@@ -935,6 +1152,7 @@ async function bulkContractUpload(files) {
         lateFee: c.lateFee?.value || null,
         confidence: ex.confidence,
         ocrUsed,
+        ...(ingestionReview ? { ingestionReview } : {}),
       };
       bar.textContent = `✓ ${file.name} → ${sub.name} · ${ex.confidence}% confidence${ocrUsed ? ' · OCR' : ''}`;
     } catch (e) {

@@ -1792,6 +1792,7 @@ function renderImportPreview() {
       const bits = [];
       if (s.extracted.renewalType) bits.push(s.extracted.renewalType.value);
       if (s.extracted.noticePeriod) bits.push(`${s.extracted.noticePeriod.days}d notice`);
+      if (s.extracted.ingestionReview) bits.push('Needs review');
       if (s.extracted.termLength) bits.push(s.extracted.termLength.value);
       if (s.extracted.priceCap) bits.push(`≤${s.extracted.priceCap.pct}% cap`);
       detected = bits.length ? bits.join(' · ') : '<span style="color:var(--warning)">no clauses detected</span>';
@@ -1814,12 +1815,14 @@ function confirmImport() {
     // Skip duplicates by name
     if (state.subscriptions.some(x => x.name.toLowerCase() === s.name.toLowerCase())) return;
     const e = s.extracted;
-    const contract = (e.renewalType || e.noticePeriod || e.termLength || e.priceCap) ? {
+    const contract = (e.renewalType || e.noticePeriod || e.termLength || e.priceCap || e.ingestionReview) ? {
       renewalType: e.renewalType?.value || null,
       autoRenew: e.renewalType?.value === 'Auto-renew',
+      renewalEvidence: e.renewalType?.snippet || null,
       noticeDays: e.noticePeriod?.days || null,
       termLength: e.termLength?.value || null,
       priceCapPct: e.priceCap?.pct ?? null,
+      ...(e.ingestionReview ? { ingestionReview: e.ingestionReview } : {}),
     } : null;
     state.subscriptions.push({
       id: crypto.randomUUID(),
@@ -2070,15 +2073,16 @@ function extractRenewalType(text) {
   const negative = [
     /\b(shall|will|does)\s+not\s+(automatically\s+)?renew\b/i,
     /\bno\s+auto(matic)?[-\s]?renewal\b/i,
+    /\bauto(matic)?[-\s]?renew(?:al)?\s*(?:[:–-]\s*(?:no|off|disabled)|(?:does\s+not\s+apply|is\s+disabled))\b/i,
     /\brenewal\s+(only\s+)?upon\s+(mutual\s+)?(written\s+)?(consent|agreement)\b/i,
     /\brequires\s+(mutual\s+)?(written\s+)?(consent|agreement)\s+to\s+renew\b/i,
   ];
   const positive = [
     /\bautomatically\s+renew(s|ed|al)?\b/i,
-    /\bauto[-\s]?renew(s|ed|al)?\b/i,
+    /\bauto[-\s]?renew(s|ed)?\b/i,
     /\b(shall|will)\s+renew\s+for\s+(successive|additional)\b/i,
-    /\bevergreen\b/i,
-    /\brenewal\s+term(s)?\b/i,
+    /\b(?:is|shall be|becomes)\s+(?:an?\s+)?evergreen\b/i,
+    /\bauto(matic)?[-\s]?renew(?:al)?\s*[:–-]\s*(?:yes|on|enabled)\b/i,
   ];
   const nm = findMatch(text, negative);
   if (nm) return { value: 'Manual renewal', snippet: snippetAround(text, nm.index, nm[0].length) };
@@ -2087,7 +2091,7 @@ function extractRenewalType(text) {
   return null;
 }
 
-function extractNoticePeriod(text) {
+function extractNoticeCandidates(text) {
   // Prefer parenthetical number: "sixty (60) days"
   const patterns = [
     /\((\d{1,3})\)\s*(day|week|month)s?['’]?\s+(prior\s+|advance\s+)?(written\s+)?notice/i,
@@ -2096,20 +2100,32 @@ function extractNoticePeriod(text) {
     /notice\s+of\s+(?:at\s+least\s+|no\s+less\s+than\s+)?(?:\w+\s+)?\((\d{1,3})\)\s*(day|week|month)s?/i,
     /notice\s+of\s+(?:at\s+least\s+|no\s+less\s+than\s+)?(\d{1,3}|thirty|sixty|ninety)\s+(day|week|month)s?/i,
     /(\d{1,3})\s+(day|week|month)s?\s+before\s+(the\s+)?(end|expiration|renewal)/i,
+    /notice\s+(?:period\s*[:=]?\s*|of\s+non[- ]renewal[^.]{0,110}?)(\d{1,3})\s*(day|week|month)s?\b/i,
   ];
-  const m = findMatch(text, patterns);
-  if (!m) return null;
-  const rawNum = m[1].replace(/[-\s]+/g, ' ').trim();
-  let num = wordToNum(rawNum);
-  if (num === null) {
-    if (/forty\s*five/i.test(rawNum)) num = 45;
-    else if (/one\s+hundred\s+twenty/i.test(rawNum)) num = 120;
-    else if (/one\s+hundred/i.test(rawNum)) num = 100;
+  const candidates = new Map();
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(new RegExp(pattern.source, 'gi'))) {
+      const raw = match[1].replace(/[-\s]+/g, ' ').trim();
+      let count = wordToNum(raw);
+      if (count === null) {
+        count = ({ 'forty five': 45, 'one hundred twenty': 120, 'one hundred': 100 })[raw.toLowerCase()];
+      }
+      if (!count) continue;
+      const unit = match[2].toLowerCase();
+      const days = count * (unit === 'day' ? 1 : unit === 'week' ? 7 : 30);
+      if (!candidates.has(days)) candidates.set(days, {
+        value: `${count} ${unit}${count === 1 ? '' : 's'} (~${days} days)`,
+        days,
+        snippet: snippetAround(text, match.index, match[0].length),
+      });
+    }
   }
-  if (num === null) return null;
-  const unit = m[2].toLowerCase();
-  const days = unit.startsWith('day') ? num : unit.startsWith('week') ? num * 7 : num * 30;
-  return { value: `${num} ${unit}${num === 1 ? '' : 's'} (~${days} days)`, days, snippet: snippetAround(text, m.index, m[0].length) };
+  return [...candidates.values()];
+}
+
+function extractNoticePeriod(text) {
+  const candidates = extractNoticeCandidates(text);
+  return candidates.length === 1 ? candidates[0] : null;
 }
 
 function extractTermLength(text) {
@@ -2150,6 +2166,7 @@ function extractContract(text) {
     noticePeriod: extractNoticePeriod(text),
     termLength: extractTermLength(text),
     priceCap: extractPriceCap(text),
+    ingestionReview: assessContractIngestion(text),
   };
 }
 
@@ -2172,7 +2189,7 @@ function renderExtract(result) {
       <span class="label">${it.label}</span>
       <span class="value">${escapeHtml(it.missing)}</span>
     </div>`;
-  }).join('');
+  }).join('') + contractIngestionReviewHtml(result.ingestionReview);
 
   // Populate attach dropdown
   const found = Object.values(result).some(v => v);
@@ -2202,12 +2219,21 @@ function attachToSub() {
   if (!id) { alert('Pick a subscription from the dropdown first.'); return; }
   const sub = state.subscriptions.find(s => s.id === id);
   if (!sub) { alert('That subscription no longer exists.'); return; }
+  const currentReview = sub.contract?.ingestionReview;
+  const ingestionReview = result.ingestionReview || currentReview ? {
+    pricing: result.ingestionReview?.pricing || currentReview?.pricing || null,
+    notice: result.ingestionReview?.notice || currentReview?.notice || null,
+  } : null;
+  const noticeDays = ingestionReview?.notice ? ingestionReview.notice.confirmedDays : result.noticePeriod?.days;
   sub.contract = {
+    ...sub.contract,
     renewalType: result.renewalType?.value || null,
     autoRenew: result.renewalType?.value === 'Auto-renew',
-    noticeDays: result.noticePeriod?.days || null,
+    renewalEvidence: result.renewalType?.snippet || null,
+    noticeDays: noticeDays || null,
     termLength: result.termLength?.value || null,
     priceCapPct: result.priceCap?.pct ?? null,
+    ...(ingestionReview ? { ingestionReview } : {}),
   };
   save();
   renderAll();
