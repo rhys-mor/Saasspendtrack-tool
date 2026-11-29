@@ -1,12 +1,6 @@
 import { requirePlatformOwner } from './_shared/platform-owner.js';
+import { isOwnerPreview, ownerPreviewSection } from './_shared/owner-preview.js';
 
-const OWNER_PREVIEW_HOST = 'saasspendtrack-owner-v2.pages.dev';
-const V2_PAGES = new Set([
-  '/financial-intelligence',
-  '/financial-intelligence.html',
-  '/renewal-ai-analytics',
-  '/renewal-ai-analytics.html',
-]);
 const V2_PATH = /^\/(?:financial-[a-z-]+(?:\.(?:html|css|js))?|renewal-ai-[a-z-]+(?:\.(?:html|css|js))?|api\/(?:financial|decisions|technology-graph)(?:\/.*)?|api\/renewals\/ai-[a-z0-9-]+)\/?$/;
 
 // Enforce same-origin browser mutations across the API surface.
@@ -29,15 +23,15 @@ export async function onRequest({ request, env, next }) {
     }
   }
   if (!V2_PATH.test(path)) return next();
-  if (env.V2_OWNER_PREVIEW_ENABLED !== 'true' || url.hostname !== OWNER_PREVIEW_HOST) {
+  if (!isOwnerPreview(request, env)) {
     return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   }
   const gate = await requirePlatformOwner(request, env);
-  if (gate.response?.status === 401 && (method === 'GET' || method === 'HEAD')
-      && V2_PAGES.has(path.replace(/\/$/, ''))) {
+  const section = ownerPreviewSection(path);
+  if (gate.response?.status === 401 && section && (method === 'GET' || method === 'HEAD')) {
     return new Response(null, {
       status: 302,
-      headers: { Location: '/?mode=login', 'Cache-Control': 'private, no-store', Vary: 'Cookie' },
+      headers: { Location: '/?mode=login&v2=' + section, 'Cache-Control': 'private, no-store', Vary: 'Cookie' },
     });
   }
   if (gate.response) return gate.response;

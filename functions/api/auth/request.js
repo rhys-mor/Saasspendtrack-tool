@@ -1,3 +1,5 @@
+import { isOwnerPreview, ownerPreviewPage } from '../../_shared/owner-preview.js';
+import { isPlatformOwner } from '../../_shared/platform-owner.js';
 import { authAppUrl } from '../../_shared/auth-url.js';
 // POST /api/auth/request  { email }
 // Creates the user on first sight (starts the trial), issues a one-time
@@ -21,6 +23,9 @@ export async function onRequestPost({ request, env }) {
     return json({ ok: false, error: 'rate_limited', message: 'Too many sign-in requests. Please wait and try again.' }, 429);
   }
 
+  const ownerPreview = isOwnerPreview(request, env);
+  if (ownerPreview && !isPlatformOwner(env, { email })) return json({ ok: true, emailed: true });
+  const section = ownerPreview && ownerPreviewPage(body.v2) ? body.v2 : null;
   const t = now();
 
   // Create the user (and start the trial) if new. INSERT OR IGNORE keeps the
@@ -39,8 +44,8 @@ export async function onRequestPost({ request, env }) {
     'INSERT INTO login_tokens (token_hash, email, expires_at, used) VALUES (?,?,?,0)',
   ).bind(tokenHash, email, t + TOKEN_MINUTES * 60000).run();
 
-  const appUrl = authAppUrl(request, env);
-  const link = `${appUrl}/api/auth/verify?token=${token}`;
+  const appUrl = ownerPreview ? new URL(request.url).origin : authAppUrl(request, env);
+  const link = `${appUrl}/api/auth/verify?token=${token}` + (section ? '&v2=' + section : '');
 
   const mail = loginLinkEmail(link);
   const sent = await sendEmail(env, { to: email, subject: mail.subject, html: mail.html });

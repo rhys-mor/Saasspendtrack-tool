@@ -21713,18 +21713,23 @@ window.PWA = {
   }
 
   // ---- login screen ----
+  var ownerPreview = location.origin === 'https://saasspendtrack-owner-v2.pages.dev';
+  var v2Section = ownerPreview ? new URLSearchParams(location.search).get('v2') : null;
+  var v2Destination = v2Section === 'financial' ? '/financial-intelligence.html'
+    : v2Section === 'decisions' ? '/renewal-ai-analytics.html' : null;
+
   function showLogin(message) {
     removeGate();
     var gate = el('<div class="sst-gate" id="sst-gate" role="dialog" aria-modal="true" aria-labelledby="sst-login-title"><div class="sst-gate__card">' +
       '<div class="sst-gate__logo">SaaS Spend Track</div>' +
-      '<h2 id="sst-login-title">Start your free trial</h2>' +
-      '<p>Enter your work email and we’ll send you a sign-in link. 7 days of full access, no card required.</p>' +
+      '<h2 id="sst-login-title">' + (ownerPreview ? 'Sign in to V2 owner preview' : 'Start your free trial') + '</h2>' +
+      (ownerPreview ? '<p>Use your platform-owner email. We’ll send a preview sign-in link.</p>' : '<p>Enter your work email and we’ll send you a sign-in link. 7 days of full access, no card required.</p>') +
       (message ? '<div class="sst-gate__msg sst-gate__msg--err" role="alert">' + esc(message) + '</div>' : '') +
       '<div id="sst-login-body">' +
       '<input type="email" id="sst-email" placeholder="you@company.com" autocomplete="email" aria-label="Work email" />' +
       '<button class="sst-btn" id="sst-send">Email me a sign-in link</button>' +
       '</div>' +
-      '<div class="sst-gate__foot">Already paid? Use the same email and you’re straight in.</div>' +
+      (ownerPreview ? '' : '<div class="sst-gate__foot">Already paid? Use the same email and you’re straight in.</div>') +
       '</div></div>');
     document.body.appendChild(gate);
 
@@ -21738,7 +21743,7 @@ window.PWA = {
       btn.disabled = true; btn.textContent = 'Sending…';
       fetch('/api/auth/request', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: email }),
+        body: JSON.stringify(v2Destination ? { email: email, v2: v2Section } : { email: email }),
       }).then(function (response) {
         return response.json().then(function (result) {
           if (!response.ok || result.ok !== true || result.emailed !== true) throw new Error('email_failed');
@@ -21811,6 +21816,10 @@ window.PWA = {
         if (!me.authenticated) {
           showLogin(authParam === 'expired' ? 'That sign-in link expired. Enter your email for a fresh one.'
             : authParam === 'invalid' ? 'That link was invalid. Enter your email to try again.' : null);
+          return;
+        }
+        if (v2Destination && me.platformOwner === true) {
+          location.replace(v2Destination);
           return;
         }
         if (!me.entitled) { showPaywall(); return; }

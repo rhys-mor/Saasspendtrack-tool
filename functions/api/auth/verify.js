@@ -1,3 +1,5 @@
+import { isOwnerPreview, ownerPreviewPage } from '../../_shared/owner-preview.js';
+import { isPlatformOwner } from '../../_shared/platform-owner.js';
 import { sessionStorageId } from '../../_shared/session-token.js';
 import { recordUsage } from '../../_shared/usage.js';
 import { getMembership } from '../../_shared/util.js';
@@ -17,10 +19,14 @@ function redirect(location, cookie) {
 }
 
 export async function onRequestGet({ request, env }) {
-  const appUrl = authAppUrl(request, env);
   const url = new URL(request.url);
+  const ownerPreview = isOwnerPreview(request, env);
+  const appUrl = ownerPreview ? url.origin : authAppUrl(request, env);
+  const section = url.searchParams.get('v2');
+  const destination = ownerPreview ? ownerPreviewPage(section) : null;
+  const retry = destination ? '&v2=' + section : '';
   const token = url.searchParams.get('token') || '';
-  if (!token) return redirect(`${appUrl}/?auth=invalid`);
+  if (!token) return redirect(`${appUrl}/?auth=invalid${retry}`);
 
   const tokenHash = await sha256Hex(token);
   const t = now();
@@ -29,7 +35,8 @@ export async function onRequestGet({ request, env }) {
   const row = await env.DB.prepare(
     'UPDATE login_tokens SET used=1 WHERE token_hash=? AND used=0 AND expires_at>? RETURNING email',
   ).bind(tokenHash, t).first();
-  if (!row) return redirect(`${appUrl}/?auth=expired`);
+  if (!row) return redirect(`${appUrl}/?auth=expired${retry}`);
+  if (ownerPreview && !isPlatformOwner(env, row)) return redirect(`${appUrl}/?auth=invalid${retry}`);
 
   // Create the session.
   const sid = randomToken(32);
@@ -60,5 +67,5 @@ export async function onRequestGet({ request, env }) {
     }
   }
 
-  return redirect(`${appUrl}/?auth=ok`, sessionCookie(sid));
+  return redirect(destination ? appUrl + destination : `${appUrl}/?auth=ok`, sessionCookie(sid));
 }
