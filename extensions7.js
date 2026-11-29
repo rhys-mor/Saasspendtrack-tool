@@ -61,19 +61,23 @@ function scenarioSummary() {
   const deltas = []; // per-vendor { sub, change, baseMonthly, newMonthly, delta }
   activeSubs().forEach(sub => {
     const bm = monthlyCost(sub);
-    const risk = sub.contract ? scoreContract(sub, ctx).overall : 10;
+    const risk = sub.contract ? scoreContract(sub, ctx).overall : null;
     base.monthly += bm;
-    base.risk += risk;
-    const riskInput = `${sub.name}: ${risk}${sub.contract ? "" : " (default for a vendor without a contract)"}`;
-    baseInputs.push(riskInput);
+    if (risk != null) {
+      base.risk += risk;
+      baseInputs.push(`${sub.name}: ${risk}/100`);
+    }
     base.count++;
     const change = sc.changes[sub.id];
     const res = applyChange(sub, change);
     after.monthly += res.monthly;
     if (res.survives) {
       after.count++;
-      after.risk += (res.risk != null ? res.risk : risk);
-      afterInputs.push(riskInput);
+      if (risk != null) {
+        const afterRisk = res.risk ?? risk;
+        after.risk += afterRisk;
+        afterInputs.push(`${sub.name}: ${afterRisk}/100`);
+      }
     } else {
       base.vendorsRemoved++;
       base.annualSaved += bm * 12;
@@ -82,16 +86,17 @@ function scenarioSummary() {
       deltas.push({ sub, change, baseMonthly: bm, newMonthly: res.monthly, deltaMonthly: res.monthly - bm, risk, survives: res.survives, mergeToSubId: res.mergeToSubId });
     }
   });
-  const baseRiskAvg = base.count ? Math.round(base.risk / base.count) : 0;
-  const afterRiskAvg = after.count ? Math.round(after.risk / after.count) : 0;
+  const baseRiskAvg = baseInputs.length ? Math.round(base.risk / baseInputs.length) : null;
+  const afterRiskAvg = afterInputs.length ? Math.round(after.risk / afterInputs.length) : null;
   return {
     base, after, deltas,
     baseRiskAvg, afterRiskAvg,
-    baseRiskExplanation: averageScoreExplanation('Before scenario', base.risk, base.count, baseRiskAvg, baseInputs),
-    afterRiskExplanation: averageScoreExplanation('After scenario', after.risk, after.count, afterRiskAvg, afterInputs),
+    baseRiskExplanation: averageScoreExplanation('Before scenario', base.risk, baseInputs.length, baseRiskAvg, baseInputs),
+    afterRiskExplanation: averageScoreExplanation('After scenario', after.risk, afterInputs.length, afterRiskAvg, afterInputs),
     deltaMonthly: after.monthly - base.monthly,
     deltaAnnual: (after.monthly - base.monthly) * 12,
-    deltaRisk: afterRiskAvg - baseRiskAvg,
+    deltaRisk: afterRiskAvg == null || baseRiskAvg == null ? null : afterRiskAvg - baseRiskAvg,
+    unscoredAfter: after.count - afterInputs.length,
   };
 }
 
@@ -129,6 +134,7 @@ function renderScenarioPlanner() {
       </div>
     </div>
 
+    ${summary.unscoredAfter ? `<p class="panel-sub">${summary.unscoredAfter} retained subscriptions have no contract terms. Spend includes their saved costs. The risk average excludes them.</p>` : ''}
     <div class="stat-grid">
       <div class="stat-card">
         <span class="stat-label">Annual run-rate</span>
@@ -147,8 +153,8 @@ function renderScenarioPlanner() {
       </div>
       <div class="stat-card">
         <span class="stat-label">Portfolio risk</span>
-        <span class="stat-value" style="color:${summary.deltaRisk < 0 ? 'var(--success-text)' : summary.deltaRisk > 0 ? 'var(--danger-text)' : 'var(--text)'}">${scoreText(summary.afterRiskAvg, summary.afterRiskExplanation)}</span>
-        <span class="stat-sub">was ${scoreText(summary.baseRiskAvg, summary.baseRiskExplanation)} ${summary.deltaRisk !== 0 ? `· ${scoreText((summary.deltaRisk > 0 ? '+' : '') + summary.deltaRisk, `Change = after (${summary.afterRiskAvg}) minus before (${summary.baseRiskAvg}) = ${summary.deltaRisk} points.`)}` : ''}</span>
+        <span class="stat-value" style="color:${summary.deltaRisk < 0 ? 'var(--success-text)' : summary.deltaRisk > 0 ? 'var(--danger-text)' : 'var(--text)'}">${scoreText(summary.afterRiskAvg ?? '—', summary.afterRiskExplanation)}</span>
+        <span class="stat-sub">was ${scoreText(summary.baseRiskAvg ?? '—', summary.baseRiskExplanation)} ${summary.deltaRisk != null && summary.deltaRisk !== 0 ? `· ${scoreText((summary.deltaRisk > 0 ? '+' : '') + summary.deltaRisk, `Change = after (${summary.afterRiskAvg}) minus before (${summary.baseRiskAvg}) = ${summary.deltaRisk} points.`)}` : ''}</span>
       </div>
     </div>
 

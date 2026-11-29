@@ -27,6 +27,9 @@ function ownersWithAlerts() {
   const all = computeAlerts();
   const emails = new Set();
   all.forEach(a => { if (a.sub.owner?.email && a.status !== 'acknowledged') emails.add(a.sub.owner.email.toLowerCase()); });
+  missingContractSubscriptions().forEach(sub => {
+    if (sub.owner?.email) emails.add(sub.owner.email.trim().toLowerCase());
+  });
   return [...emails].sort();
 }
 
@@ -37,6 +40,7 @@ function renderOwnerView() {
   const ctx = portfolioCtx();
   const pb = playbook();
   const owners = ownersWithAlerts();
+  const missing = contractRemindersForOwner(email);
 
   if (!email) {
     // No owner picked yet - show a picker
@@ -44,12 +48,13 @@ function renderOwnerView() {
       <div class="ow-wrap">
         <div class="ow-empty">
           <h3>Who are you?</h3>
-          <p>This surface shows just your renewals. Pick your email to continue, or open a direct link from your email client.</p>
+          <p>Pick your email to see renewal alerts and missing contracts assigned to you.</p>
           <select class="rc-select ow-owner-pick">
             <option value="">Choose your email…</option>
             ${owners.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('')}
           </select>
         </div>
+        ${contractReminderList(missing, 'Contracts without an assigned owner')}
       </div>`;
     host.querySelector('.ow-owner-pick').addEventListener('change', e => setCurrentOwner(e.target.value));
     return;
@@ -76,7 +81,7 @@ function renderOwnerView() {
       <div class="ow-head">
         <div class="ow-greet">
           <div class="ow-hi">Hi ${escapeHtml(email.split('@')[0].split('.')[0].charAt(0).toUpperCase() + email.split('@')[0].split('.')[0].slice(1))}</div>
-          <div class="ow-sub">${alerts.length ? `You have ${alerts.length} renewal${alerts.length === 1 ? '' : 's'} that need attention.` : 'You are all caught up.'}</div>
+          <div class="ow-sub">${alerts.length || missing.length ? 'Review your open reminders below.' : 'You are all caught up.'}</div>
         </div>
         <button class="icon-btn ow-switch" id="ow-switch">Switch</button>
       </div>
@@ -84,10 +89,11 @@ function renderOwnerView() {
       <div class="ow-kpi-row">
         <div class="ow-kpi"><div class="ow-kpi-value" style="color:${countOverdue ? 'var(--danger-text)' : 'var(--text)'}">${countOverdue}</div><div class="ow-kpi-label">Escalated</div></div>
         <div class="ow-kpi"><div class="ow-kpi-value" style="color:${countDue ? 'var(--warning-text)' : 'var(--text)'}">${countDue}</div><div class="ow-kpi-label">Due now</div></div>
-        <div class="ow-kpi"><div class="ow-kpi-value">${alerts.length}</div><div class="ow-kpi-label">Total</div></div>
+        <div class="ow-kpi"><div class="ow-kpi-value">${alerts.length}</div><div class="ow-kpi-label">Renewal alerts</div></div>
       </div>
 
-      ${cards.length === 0 ? `<div class="ow-done">
+      ${contractReminderList(missing)}
+      ${cards.length === 0 && !missing.length ? `<div class="ow-done">
         <div class="ow-done-icon">✓</div>
         <h3>Inbox zero.</h3>
         <p>Nothing on your plate right now. Come back when the next alert fires.</p>
@@ -186,7 +192,7 @@ function ensureOwnerView() {
   section.id = 'owner';
   section.className = 'view';
   section.innerHTML = `
-    <div class="section-head"><div><h2>Your inbox</h2><p class="page-sub">The owner-facing surface. Shows just the renewals assigned to the current owner. Share a direct link via <code>?owner=email@example.com</code> and the recipient can act with one tap on their phone.</p></div></div>
+    <div class="section-head"><div><h2>Your inbox</h2><p class="page-sub">See renewal alerts and missing contracts assigned to the selected owner.</p></div></div>
     <div id="owner-body"></div>
   `;
   main.appendChild(section);
@@ -224,8 +230,7 @@ function patchSwitchViewForOwner() {
 function updateOwnerNavCount() {
   const el = document.getElementById('nav-count-owner'); if (!el) return;
   const email = currentOwnerEmail();
-  if (!email) { el.hidden = true; return; }
-  const n = alertsForOwner(email).length;
+  const n = alertsForOwner(email).length + contractRemindersForOwner(email).length;
   el.textContent = n; el.hidden = !n;
 }
 

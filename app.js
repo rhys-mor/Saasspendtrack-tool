@@ -1135,10 +1135,10 @@ function deleteInvoice(id) {
 }
 
 function renderContractBadges(s) {
-  if (!s.contract) return '';
   const parts = [];
-  if (s.contract.autoRenew) parts.push('<span class="badge warn" title="Auto-renews">Auto-renew</span>');
-  if (s.contract.priceCapPct != null) parts.push(`<span class="badge" title="Price-increase cap">≤${s.contract.priceCapPct}%</span>`);
+  if (contractDocumentMissing(s)) parts.push('<span class="badge warn">Contract missing</span>');
+  if (s.contract?.autoRenew) parts.push('<span class="badge warn" title="Auto-renews">Auto-renew</span>');
+  if (s.contract?.priceCapPct != null) parts.push(`<span class="badge" title="Price-increase cap">≤${s.contract.priceCapPct}%</span>`);
   return parts.length ? `<div class="contract-summary">${parts.join('')}</div>` : '';
 }
 function renderCancelBy(s) {
@@ -1274,7 +1274,7 @@ function renderNavCounts() {
   set('subscriptions', activeSubs().length);
   set('invoices', state.invoices.filter(i => invoiceStatus(i) !== 'paid').length);
   const alerts = computeAlerts();
-  set('alerts', alerts.filter(a => a.status === 'due' || a.status === 'sent' || a.status === 'escalated').length);
+  set('alerts', alerts.filter(a => a.status === 'due' || a.status === 'sent' || a.status === 'escalated').length + missingContractSubscriptions().length);
   set('renewals', activeSubs().filter(s => { const d = daysUntil(nextRenewalISO(s)); return d !== null && d >= 0 && d <= 90; }).length);
 }
 function renderAll() {
@@ -1545,6 +1545,8 @@ function statusPill(status) {
 function renderAlerts() {
   const alerts = computeAlerts();
   const filter = document.getElementById('alert-filter').value;
+  const missing = missingContractSubscriptions();
+  document.getElementById('contract-upload-reminders').innerHTML = contractReminderList(missing);
   const filtered = alerts.filter(a => {
     if (!filter) return true;
     if (filter === 'due') return a.status === 'sent' || a.status === 'escalated';

@@ -245,6 +245,7 @@ function renderPlaybook() {
   const requiredCount = Object.values(pb).filter(r => r.required).length;
 
   host.innerHTML = `
+    ${contractCoverageNote(state.subscriptions)}
     <div class="stat-grid">
       <div class="stat-card"><span class="stat-label">Rules on the playbook</span><span class="stat-value">${requiredCount}</span><span class="stat-sub">of ${PLAYBOOK_ITEMS.length} clauses covered</span></div>
       <div class="stat-card"><span class="stat-label">Portfolio compliance</span><span class="stat-value">${avg == null ? '-' : scoreText(avg + '%', averageScoreExplanation('Portfolio playbook compliance', scoreSum, evals.length, avg, evals.map(({s, e}) => `${s.name}: ${e.score}%`)))}</span><span class="stat-sub">avg across ${evals.length} scored contracts</span></div>
@@ -355,14 +356,14 @@ function openVendorNav(subId) {
     back.hidden = false;
     back.querySelector('.modal').innerHTML = `
       <h2>${escapeHtml(sub.name)}</h2>
-      <p class="contract-summary" style="margin-bottom:14px">${escapeHtml(sub.category || '')} · ${escapeHtml(sub.team || '')} · ${formatMoney(sub.cost)} ${sub.cycle} · renewal ${sub.renewal || '-'}</p>
       <div class="panel" style="background:var(--warning-soft);border:none">
-        <h2 style="font-size:14px;color:var(--warning-text);margin-bottom:6px">No contract on file</h2>
-        <p style="font-size:13px;color:var(--text-2);margin:0">This vendor has a subscription record but no contract has been ingested yet. Upload the contract to see the extracted clauses and the risk score.</p>
+        <h3>Contract missing</h3>
+        <p class="panel-sub">These are saved subscription values. Without contract terms, the app can track spend and the entered renewal date, but cannot calculate a cancellation deadline or assess contract risk, price caps, or compliance.</p>
       </div>
+      ${manualSubscriptionDetails(sub)}
       <div class="actions" style="margin-top:14px">
         <button type="button" class="icon-btn" onclick="document.getElementById('contract-detail-modal').hidden = true">Close</button>
-        <button type="button" class="primary" onclick="document.getElementById('contract-detail-modal').hidden = true; switchView('contracts');">Go to Contracts</button>
+        ${contractUploadButton(sub, 'primary')}
       </div>
     `;
   }

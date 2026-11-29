@@ -3172,6 +3172,7 @@ body:has(.ob-checklist) .ob-help { bottom: calc(20px + 68px); }
     </div>
     <p class="contract-lede">Every active subscription fires a warning at <b>90</b>, <b>60</b>, and <b>30</b> days before renewal. If the owner doesn't acknowledge within 3 days of the trigger, it escalates to their manager. This app can't send from your browser, but it prepares the exact email and Slack payload for each alert so renewals stop depending on one person remembering.</p>
 
+    <div id="contract-upload-reminders"></div>
     <div class="stat-grid" style="margin-bottom:18px">
       <div class="stat-card" style="cursor:default"><span class="stat-label">Scheduled</span><span class="stat-value" id="alerts-scheduled">0</span><span class="stat-sub">future warnings</span></div>
       <div class="stat-card" style="cursor:default"><span class="stat-label">Due to send</span><span class="stat-value" id="alerts-due">0</span><span class="stat-sub">trigger today or earlier</span></div>
@@ -5658,10 +5659,10 @@ function deleteInvoice(id) {
 }
 
 function renderContractBadges(s) {
-  if (!s.contract) return '';
   const parts = [];
-  if (s.contract.autoRenew) parts.push('<span class="badge warn" title="Auto-renews">Auto-renew</span>');
-  if (s.contract.priceCapPct != null) parts.push(`<span class="badge" title="Price-increase cap">≤${s.contract.priceCapPct}%</span>`);
+  if (contractDocumentMissing(s)) parts.push('<span class="badge warn">Contract missing</span>');
+  if (s.contract?.autoRenew) parts.push('<span class="badge warn" title="Auto-renews">Auto-renew</span>');
+  if (s.contract?.priceCapPct != null) parts.push(`<span class="badge" title="Price-increase cap">≤${s.contract.priceCapPct}%</span>`);
   return parts.length ? `<div class="contract-summary">${parts.join('')}</div>` : '';
 }
 function renderCancelBy(s) {
@@ -5797,7 +5798,7 @@ function renderNavCounts() {
   set('subscriptions', activeSubs().length);
   set('invoices', state.invoices.filter(i => invoiceStatus(i) !== 'paid').length);
   const alerts = computeAlerts();
-  set('alerts', alerts.filter(a => a.status === 'due' || a.status === 'sent' || a.status === 'escalated').length);
+  set('alerts', alerts.filter(a => a.status === 'due' || a.status === 'sent' || a.status === 'escalated').length + missingContractSubscriptions().length);
   set('renewals', activeSubs().filter(s => { const d = daysUntil(nextRenewalISO(s)); return d !== null && d >= 0 && d <= 90; }).length);
 }
 function renderAll() {
@@ -5826,6 +5827,8 @@ function renderUrgencyStrip() {
     return d !== null && d >= 0 && d <= 7;
   }).length;
   const chips = [];
+  const missing = missingContractSubscriptions().length;
+  if (missing) chips.push({ tier: 'warn', view: 'alerts', txt: `${missing} contract${missing === 1 ? '' : 's'} missing` });
   const alerts = computeAlerts();
   const escalatedAlerts = alerts.filter(a => a.status === 'escalated').length;
   const awaitingAck = alerts.filter(a => a.status === 'sent').length;
@@ -6236,6 +6239,8 @@ function statusPill(status) {
 function renderAlerts() {
   const alerts = computeAlerts();
   const filter = document.getElementById('alert-filter').value;
+  const missing = missingContractSubscriptions();
+  document.getElementById('contract-upload-reminders').innerHTML = contractReminderList(missing);
   const filtered = alerts.filter(a => {
     if (!filter) return true;
     if (filter === 'due') return a.status === 'sent' || a.status === 'escalated';
@@ -7354,48 +7359,10 @@ document.addEventListener('DOMContentLoaded', () => {
       toast(aiTog.checked ? 'AI extraction on.' : 'AI extraction off - using the built-in reader.', 'info');
     });
   }
-  document.getElementById('contract-file').addEventListener('change', async (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    e.target.value = '';
-    const textarea = document.getElementById('contract-text');
-    setContractProcessing(`Reading "${f.name}"…`);
-    textarea.value = '';
-    // Persist it so the uploaded contract actually shows up - in Contract
-    // terms and in the Subscriptions register - instead of only living in
-    // the ephemeral "Extracted terms" panel. A single upload used to do
-    // nothing but fill that panel, so with no subscription to attach to
-    // (e.g. a brand-new workspace from onboarding) the contract vanished.
-    try {
-      const { text, ocrUsed, pdfOpts } = await readContractUpload(f, stage => setContractProcessing(stage), true);
-      textarea.value = text;
-      renderExtract(extractContract(text));
-      setContractProcessing(pdfOpts ? (aiExtractEnabled() ? `Reading "${f.name}" with AI…` : `Reading "${f.name}"…`) : (aiExtractEnabled() ? 'Extracting with AI…' : 'Extracting contract terms…'));
-      const sourceHash = await contractSourceHash(f);
-      const opts = Object.assign({ sourceHash }, pdfOpts || {});
-      const { sub, isNew, source, duplicate } = await ingestContractSmart(text, f.name, ocrUsed, opts);
-      // Store the original PDF so it can be downloaded from the contract later.
-      if (pdfOpts && sub && duplicate !== 'exact') {
-        sub.hasPdf = true; sub.pdfName = f.name;
-        try { await savePdfForSub(sub.id, pdfOpts.pdfBase64, f.name); } catch (_) {}
-      }
-      save(); renderAll();
-      const tag = [source === 'ai' && 'AI', ocrUsed && 'OCR'].filter(Boolean).join(', ');
-      let msg;
-      if (duplicate === 'exact') msg = `That's an exact duplicate of "${sub.name}" - already on file, nothing changed.`;
-      else if (duplicate === 'name') msg = `Updated "${sub.name}"${tag ? ` (${tag})` : ''} - a contract for this vendor was already on file.`;
-      else msg = `Saved "${sub.name}"${tag ? ` (${tag})` : ''} as a draft. ${sub.contract?.ingestionReview ? 'Review the extracted evidence in Contract terms.' : 'Review its cost and renewal in Subscriptions.'}`;
-      toast(msg, duplicate === 'exact' ? 'info' : 'ok');
-      if (duplicate) {
-        const er = document.getElementById('extract-results');
-        if (er) er.innerHTML = `<p class="empty" style="padding:20px 0;font-size:13px">${escapeHtml(msg)}</p>`;
-      }
-    } catch (err) {
-      const er = document.getElementById('extract-results');
-      renderExtract(extractContract(''));
-      if (er) er.innerHTML = `<p class="empty" style="padding:20px 0;font-size:13px">Couldn't process that contract: ${escapeHtml((err && err.message) || String(err))}</p>`;
-    } finally {
-      clearContractProcessing();
-    }
+  document.getElementById('contract-file').addEventListener('change', event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file) processSubscriptionContractUpload(file);
   });
   document.getElementById('attach-btn').addEventListener('click', attachToSub);
 
@@ -7977,6 +7944,88 @@ function deepExtract(text) {
 /* ---------------------------------------------------------------- RISK ENGINE
    Dimensions scored 0-100 (higher = more risk). Each dimension has a set of
    signal functions that emit {score, reason}. Portfolio risk in Risk Analytics is the mean of contract scores. */
+/* Contract coverage is derived from the record, so a reminder closes when its source is added. */
+function contractDocumentMissing(sub) {
+  if (sub.fromPreset) return !sub.contract;
+  return !sub.hasPdf && !sub.msaUploaded && !sub.contract?.sourceHash;
+}
+
+function missingContractSubscriptions(subscriptions = state.subscriptions) {
+  return subscriptions.filter(sub => sub.active !== false && !sub.fromPreset && contractDocumentMissing(sub));
+}
+
+function contractRemindersForOwner(email, reminders = missingContractSubscriptions()) {
+  const owner = (email || '').trim().toLowerCase();
+  return reminders.filter(sub => (sub.owner?.email || '').trim().toLowerCase() === owner);
+}
+
+function contractUploadButton(sub, className = 'icon-btn') {
+  return `<button class="${className}" type="button" data-upload-contract-for="${escapeHtml(sub.id)}">Upload contract</button>`;
+}
+
+function contractReminderList(subscriptions, heading = 'Contracts missing') {
+  if (!subscriptions.length) return '';
+  return `<section class="panel" style="margin-bottom:16px" aria-label="${escapeHtml(heading)}">
+    <h3>${escapeHtml(heading)} <span class="badge warn">${subscriptions.length}</span></h3>
+    <p class="panel-sub">Saved amounts still contribute to spend reports. Add the source document to review the contract terms.</p>
+    <ul style="list-style:none;padding:0;margin:0">${subscriptions.map(sub => `<li style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 0">
+      <div><b>${escapeHtml(sub.name)}</b><div class="alert-contact">${escapeHtml(sub.owner?.name || sub.owner?.email || 'No owner assigned')}${sub.renewal ? ' · Saved renewal ' + escapeHtml(formatDate(sub.renewal)) : ''}</div></div>
+      ${contractUploadButton(sub)}
+    </li>`).join('')}</ul>
+  </section>`;
+}
+
+function contractCoverageNote(subscriptions) {
+  const count = missingContractSubscriptions(subscriptions).length;
+  return count ? `<p class="panel-sub">${count} active subscription${count === 1 ? ' has' : 's have'} no uploaded contract. Spend and saved renewal dates still use entered values. Contract analysis only covers records with available terms.</p>` : '';
+}
+
+function manualSubscriptionDetails(sub) {
+  const owner = [sub.owner?.name, sub.owner?.email].filter(Boolean).join(' · ');
+  const manager = [sub.manager?.name, sub.manager?.email].filter(Boolean).join(' · ');
+  const fields = [
+    ['Cost', sub.cost == null || sub.cost === '' ? null : formatMoney(sub.cost)],
+    ['Billing cycle', sub.cycle],
+    ['Monthly equivalent', sub.cost != null && sub.cost !== '' && sub.cycle ? formatMoney(monthlyCost(sub)) : null],
+    ['Saved renewal date', sub.renewal ? formatDate(sub.renewal) : null],
+    ['Team', sub.team], ['Category', sub.category], ['Owner', owner], ['Manager', manager],
+    ['Licenses purchased', sub.licenses], ['Licenses assigned', sub.assigned], ['Licenses used', sub.utilized],
+    ['Status', sub.active === false ? 'Paused' : 'Active'], ['Notes', sub.notes],
+  ];
+  return `<dl style="display:grid;grid-template-columns:minmax(8rem,1fr) minmax(0,2fr);gap:8px 14px;margin:16px 0">
+    ${fields.map(([label, value]) => `<dt style="font-weight:600">${label}</dt><dd style="margin:0;overflow-wrap:anywhere;white-space:pre-wrap">${escapeHtml(value == null || value === '' ? 'Not entered' : value)}</dd>`).join('')}
+  </dl>`;
+}
+
+function contractEvidenceNote(sub) {
+  const c = sub.contract;
+  const notes = [];
+  if (contractDocumentMissing(sub)) notes.push('Source contract missing. This analysis uses saved fields that have not been checked against an uploaded document.');
+  if (c.ocrUsed) notes.push('OCR was used. Check prices, dates, and notice periods against the signed document.');
+  if (c.aiExtracted) notes.push('AI extracted these terms. Check them against the signed document.');
+  if (!c.noticeDays && !c.ingestionReview?.notice) notes.push('No applicable notice period is available, so a cancellation deadline cannot be calculated.');
+  if (!sub.renewal) notes.push('No renewal date is saved.');
+  if (!consumption(sub)) notes.push('Seat utilization requires license counts. Usage-related estimates may be incomplete.');
+  if (!notes.length && !sub.manualTermsRetained) return '';
+  if (sub.manualTermsRetained) notes.push('Saved subscription costs, dates, and seat counts were preserved when the contract was attached. Compare them with the source.');
+  return `<div class="panel" style="margin:12px 0"><h3>Data and analysis limits</h3><ul style="padding-left:20px">${notes.map(note => `<li>${escapeHtml(note)}</li>`).join('')}</ul>${contractDocumentMissing(sub) ? contractUploadButton(sub) : ''}</div>`;
+}
+
+document.addEventListener('click', event => {
+  const button = event.target.closest?.('[data-upload-contract-for]');
+  if (!button) return;
+  const subId = button.dataset.uploadContractFor;
+  if (!state.subscriptions.some(sub => sub.id === subId)) return;
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.pdf,.md,.txt,.png,.jpg,.jpeg,application/pdf,text/plain,image/png,image/jpeg';
+  input.addEventListener('change', () => {
+    const file = input.files[0];
+    if (file) processSubscriptionContractUpload(file, subId);
+  }, { once: true });
+  input.click();
+});
+
 const RISK_DIMS = [
   { id: 'financial',   label: 'Financial',             colour: '#dc2626' },
   { id: 'legal',       label: 'Legal',                 colour: '#b45309' },
@@ -8709,6 +8758,7 @@ function openContractDetail(id) {
     <button type="button" class="icon-btn modal-back" onclick="document.getElementById('contract-detail-modal').hidden = true">&larr; Back</button>
     <h2>${escapeHtml(sub.name)} · Contract review</h2>
     <p class="contract-summary" style="margin-bottom:14px">${escapeHtml(sub.category || '')} · ${escapeHtml(sub.team || '')} · ${c.ingestionReview?.pricing && !sub.cost ? 'Pricing pending review' : `${formatMoney(sub.cost)} ${sub.cycle}`} · renewal ${sub.renewal || '-'}${(sub.startDate && sub.endDate) ? ` · term ${sub.startDate} → ${sub.endDate}` : ''}${sub.totalValue ? ` · TCV ${formatMoney(sub.totalValue)}` : ''}${sub.plan ? ` · ${escapeHtml(sub.plan)} plan` : ''}${sub.pricingModel ? ` · ${({ flat: 'flat', seat: 'per seat', usage: 'usage-based', tiered: 'tiered' })[sub.pricingModel] || ''}` : ''}</p>
+    ${contractEvidenceNote(sub)}
     <div class="stat-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:16px">
       <div class="stat-card" style="cursor:default"><span class="stat-label">Overall risk</span><span class="stat-value" style="color:var(--${riskBand(r.overall).cls}-text,var(--text))">${scoreText(r.overall, overallRiskExplanation(r))}</span><span class="stat-sub">${riskBand(r.overall).label}</span></div>
       <div class="stat-card" style="cursor:default"><span class="stat-label">Clauses captured</span><span class="stat-value">${scoreText(coverage.count, coverage.explanation)}</span><span class="stat-sub">of ${CLAUSE_LIBRARY.length}</span></div>
@@ -8754,7 +8804,7 @@ function renderRiskAnalytics() {
   const host = document.getElementById('risk-analytics-body'); if (!host) return;
   const ctx = portfolioCtx();
   const rows = state.subscriptions.filter(s => s.contract).map(s => ({ s, r: scoreContract(s, ctx) }));
-  if (!rows.length) { host.innerHTML = '<p class="empty">No contracts scored yet. Ingest contracts under Contract terms.</p>'; return; }
+  if (!rows.length) { host.innerHTML = contractCoverageNote(state.subscriptions) + '<p class="empty">No contracts scored yet. Add a contract to see clause-based risk.</p>'; return; }
   const riskSum = rows.reduce((sum, x) => sum + x.r.overall, 0);
   const overallAvg = Math.round(riskSum / rows.length);
   const dimAvg = {}; RISK_DIMS.forEach(d => { dimAvg[d.id] = Math.round(rows.reduce((s, x) => s + x.r.perDim[d.id].score, 0) / rows.length); });
@@ -8766,6 +8816,7 @@ function renderRiskAnalytics() {
   const dimMax = Math.max(1, ...Object.values(dimAvg));
 
   host.innerHTML = `
+    ${contractCoverageNote(state.subscriptions)}
     <div class="stat-grid">
       <div class="stat-card"><span class="stat-label">Portfolio risk</span><span class="stat-value">${scoreText(overallAvg, averageScoreExplanation("Portfolio risk", riskSum, rows.length, overallAvg, rows.map(({s, r}) => `${s.name}: ${r.overall}/100`)))}</span><span class="stat-sub">average across ${rows.length} contracts</span></div>
       <div class="stat-card"><span class="stat-label">Critical / High</span><span class="stat-value" style="color:var(--danger-text)">${byBand.Critical + byBand.High}</span><span class="stat-sub">${byBand.Critical} critical · ${byBand.High} high</span></div>
@@ -9322,6 +9373,15 @@ function extractDealFacts(text) {
    Shared by the single-file upload and the bulk drop so that an uploaded
    contract always lands in the register (and the Contract terms list),
    instead of only populating the ephemeral "Extracted terms" panel. */
+function resolveContractImport(name, opts, ingestionReview) {
+  if (opts.targetSubId) {
+    const sub = state.subscriptions.find(record => record.id === opts.targetSubId);
+    if (!sub) throw new Error('The selected subscription no longer exists.');
+    return { sub, kind: opts.sourceHash && sub.contract?.sourceHash === opts.sourceHash ? 'exact' : 'target' };
+  }
+  return findContractDuplicate(name, opts.sourceHash, ingestionReview);
+}
+
 function ingestContractAsDraft(text, fileName, ocrUsed, opts) {
   opts = opts || {};
   const ex = deepExtract(text || '');
@@ -9337,7 +9397,7 @@ function ingestContractAsDraft(text, fileName, ocrUsed, opts) {
   const name = facts.vendorName || rawName || 'Untitled contract';
   // An exact re-upload is a no-op. Documents requiring review stay separate
   // from existing vendor records until the customer checks the source.
-  const dup = findContractDuplicate(name, opts.sourceHash, ingestionReview);
+  const dup = resolveContractImport(name, opts, ingestionReview);
   if (dup && dup.kind === 'exact') return { sub: dup.sub, ex, isNew: false, duplicate: 'exact' };
   const existing = dup?.sub || (!ingestionReview && state.subscriptions.find(s => !s.contract?.ingestionReview && s.name.toLowerCase() === name.toLowerCase()));
   const subId = existing ? existing.id : (() => {
@@ -9347,10 +9407,13 @@ function ingestContractAsDraft(text, fileName, ocrUsed, opts) {
   const sub = state.subscriptions.find(s => s.id === subId);
   // Fill practical fields from the deal facts (only when found; never overwrite
   // real data the user already entered with a null).
-  if (!ingestionReview?.pricing && facts.cost != null && !sub.cost) sub.cost = facts.cost;
-  if (facts.cycle && (!existing || !sub.cycle)) sub.cycle = facts.cycle;
-  if (facts.renewalDate && !sub.renewal) sub.renewal = facts.renewalDate;
-  if (facts.seats != null && sub.seats == null) sub.seats = facts.seats;
+  if (opts.targetSubId) sub.manualTermsRetained = true;
+  else {
+    if (!ingestionReview?.pricing && facts.cost != null && !sub.cost) sub.cost = facts.cost;
+    if (facts.cycle && (!existing || !sub.cycle)) sub.cycle = facts.cycle;
+    if (facts.renewalDate && !sub.renewal) sub.renewal = facts.renewalDate;
+    if (facts.seats != null && sub.seats == null) sub.seats = facts.seats;
+  }
   // Blended confidence: legal-clause coverage plus the commercial deal facts
   // we captured, so an order form that defers legal terms to a master MSA
   // still scores for the vendor, value, dates and payment it did provide.
@@ -9385,7 +9448,7 @@ function ingestContractAsDraft(text, fileName, ocrUsed, opts) {
     ...(ingestionReview ? { ingestionReview } : {}),
     sourceHash: opts.sourceHash || (sub.contract && sub.contract.sourceHash) || null,
   };
-  return { sub, ex, isNew: !existing, duplicate: existing ? 'name' : null };
+  return { sub, ex, isNew: !existing, duplicate: dup?.kind === 'target' ? 'target' : existing ? 'name' : null };
 }
 
 /* ================= AI contract extraction (optional backend) =================
@@ -9441,7 +9504,7 @@ async function aiExtractContract(text, opts) {
 
 /* Map the AI's structured result onto a subscription's contract block and
    practical fields. Never overwrites real data the user already entered. */
-function applyAiFacts(sub, d, existing, ingestionReview, ocrUsed, renewal) {
+function applyAiFacts(sub, d, existing, ingestionReview, ocrUsed, renewal, preserveSavedValues) {
   const months = d.term_months || null;
   let cost = null, cycle = null;
   if (d.annual_value != null) { cost = d.annual_value; cycle = 'yearly'; }
@@ -9451,11 +9514,14 @@ function applyAiFacts(sub, d, existing, ingestionReview, ocrUsed, renewal) {
     else { cost = d.total_contract_value; cycle = (d.billing_frequency === 'monthly') ? 'monthly' : 'yearly'; }
   }
   if (!cycle) cycle = (d.billing_frequency === 'monthly') ? 'monthly' : 'yearly';
-  if (!ingestionReview?.pricing && cost != null && !sub.cost) sub.cost = cost;
-  if (cycle && !existing) sub.cycle = cycle;
-  if (d.term_end_date && !sub.renewal) sub.renewal = d.term_end_date;
-  if (d.seats != null && sub.seats == null) sub.seats = d.seats;
-  if (d.category && !sub.category) sub.category = d.category;
+  if (preserveSavedValues) sub.manualTermsRetained = true;
+  else {
+    if (!ingestionReview?.pricing && cost != null && !sub.cost) sub.cost = cost;
+    if (cycle && !existing) sub.cycle = cycle;
+    if (d.term_end_date && !sub.renewal) sub.renewal = d.term_end_date;
+    if (d.seats != null && sub.seats == null) sub.seats = d.seats;
+    if (d.category && !sub.category) sub.category = d.category;
+  }
   sub.contract = {
     renewalType: renewal?.value || (d.auto_renews === true ? 'Auto-renew' : (d.auto_renews === false ? 'Manual renewal' : null)),
     autoRenew: renewal ? renewal.value === 'Auto-renew' : d.auto_renews === true,
@@ -9510,7 +9576,7 @@ async function ingestContractSmart(text, fileName, ocrUsed, opts) {
       const name = d.vendor_name
         || (fileName || '').replace(/\.(pdf|txt|md|png|jpe?g)$/i, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
         || 'Untitled contract';
-      const dup = findContractDuplicate(name, opts.sourceHash, ingestionReview);
+      const dup = resolveContractImport(name, opts, ingestionReview);
       if (dup && dup.kind === 'exact') return { sub: dup.sub, isNew: false, source: 'ai', model: res.model, duplicate: 'exact' };
       const existing = dup?.sub || (!ingestionReview && state.subscriptions.find(s => !s.contract?.ingestionReview && s.name.toLowerCase() === name.toLowerCase()));
       const subId = existing ? existing.id : (() => {
@@ -9518,14 +9584,59 @@ async function ingestContractSmart(text, fileName, ocrUsed, opts) {
         state.subscriptions.push(s); return s.id;
       })();
       const sub = state.subscriptions.find(s => s.id === subId);
-      applyAiFacts(sub, d, existing, ingestionReview, ocrUsed, extractRenewalType(text));
+      applyAiFacts(sub, d, existing, ingestionReview, ocrUsed, extractRenewalType(text), Boolean(opts.targetSubId));
       if (sub.contract) sub.contract.sourceHash = opts.sourceHash || (sub.contract.sourceHash || null);
-      return { sub, isNew: !existing, source: 'ai', model: res.model, duplicate: existing ? 'name' : null };
+      return { sub, isNew: !existing, source: 'ai', model: res.model, duplicate: dup?.kind === 'target' ? 'target' : existing ? 'name' : null };
     }
     if (res && res._error) { try { toast(res._message ? `AI extraction: ${res._message.slice(0,140)} - used the built-in reader.` : `AI extraction unavailable (${res._error}) - used the built-in reader.`, 'info'); } catch (_) {} }
   }
   const r = ingestContractAsDraft(text, fileName, ocrUsed, opts);
   return { sub: r.sub, isNew: r.isNew, source: 'local', duplicate: r.duplicate };
+}
+
+async function processSubscriptionContractUpload(f, targetSubId) {
+  const textarea = document.getElementById('contract-text');
+  setContractProcessing(`Reading "${f.name}"…`);
+  textarea.value = '';
+  // Persist it so the uploaded contract actually shows up - in Contract
+  // terms and in the Subscriptions register - instead of only living in
+  // the ephemeral "Extracted terms" panel. A single upload used to do
+  // nothing but fill that panel, so with no subscription to attach to
+  // (e.g. a brand-new workspace from onboarding) the contract vanished.
+  try {
+    const { text, ocrUsed, pdfOpts } = await readContractUpload(f, stage => setContractProcessing(stage), true);
+    textarea.value = text;
+    renderExtract(extractContract(text));
+    setContractProcessing(pdfOpts ? (aiExtractEnabled() ? `Reading "${f.name}" with AI…` : `Reading "${f.name}"…`) : (aiExtractEnabled() ? 'Extracting with AI…' : 'Extracting contract terms…'));
+    const sourceHash = await contractSourceHash(f);
+    const opts = Object.assign({ sourceHash, targetSubId }, pdfOpts || {});
+    const { sub, source, duplicate } = await ingestContractSmart(text, f.name, ocrUsed, opts);
+    // Store the original PDF so it can be downloaded from the contract later.
+    if (pdfOpts && sub && duplicate !== 'exact') {
+      sub.hasPdf = true; sub.pdfName = f.name;
+      try { await savePdfForSub(sub.id, pdfOpts.pdfBase64, f.name); } catch (_) {}
+    }
+    save(); renderAll();
+    if (targetSubId) openVendorNav(sub.id);
+    const tag = [source === 'ai' && 'AI', ocrUsed && 'OCR'].filter(Boolean).join(', ');
+    let msg;
+    if (duplicate === 'exact') msg = `That's an exact duplicate of "${sub.name}" - already on file, nothing changed.`;
+    else if (targetSubId) msg = `Contract uploaded for ${sub.name}. Review the extracted terms against the signed document.`;
+    else if (duplicate === 'name') msg = `Updated "${sub.name}"${tag ? ` (${tag})` : ''} - a contract for this vendor was already on file.`;
+    else msg = `Saved "${sub.name}"${tag ? ` (${tag})` : ''} as a draft. ${sub.contract?.ingestionReview ? 'Review the extracted evidence in Contract terms.' : 'Review its cost and renewal in Subscriptions.'}`;
+    toast(msg, duplicate === 'exact' ? 'info' : 'ok');
+    if (duplicate) {
+      const er = document.getElementById('extract-results');
+      if (er) er.innerHTML = `<p class="empty" style="padding:20px 0;font-size:13px">${escapeHtml(msg)}</p>`;
+    }
+  } catch (err) {
+    const er = document.getElementById('extract-results');
+    if (targetSubId) toast('Could not upload the contract: ' + (err.message || String(err)), 'error');
+    renderExtract(extractContract(''));
+    if (er) er.innerHTML = `<p class="empty" style="padding:20px 0;font-size:13px">Couldn't process that contract: ${escapeHtml((err && err.message) || String(err))}</p>`;
+  } finally {
+    clearContractProcessing();
+  }
 }
 
 async function bulkContractUpload(files) {
@@ -10112,6 +10223,7 @@ function renderPlaybook() {
   const requiredCount = Object.values(pb).filter(r => r.required).length;
 
   host.innerHTML = `
+    ${contractCoverageNote(state.subscriptions)}
     <div class="stat-grid">
       <div class="stat-card"><span class="stat-label">Rules on the playbook</span><span class="stat-value">${requiredCount}</span><span class="stat-sub">of ${PLAYBOOK_ITEMS.length} clauses covered</span></div>
       <div class="stat-card"><span class="stat-label">Portfolio compliance</span><span class="stat-value">${avg == null ? '-' : scoreText(avg + '%', averageScoreExplanation('Portfolio playbook compliance', scoreSum, evals.length, avg, evals.map(({s, e}) => `${s.name}: ${e.score}%`)))}</span><span class="stat-sub">avg across ${evals.length} scored contracts</span></div>
@@ -10223,14 +10335,14 @@ function openVendorNav(subId) {
     back.querySelector('.modal')?.classList.remove('modal--wide');
     back.querySelector('.modal').innerHTML = `
       <h2>${escapeHtml(sub.name)}</h2>
-      <p class="contract-summary" style="margin-bottom:14px">${escapeHtml(sub.category || '')} · ${escapeHtml(sub.team || '')} · ${formatMoney(sub.cost)} ${sub.cycle} · renewal ${sub.renewal || '-'}${(sub.startDate && sub.endDate) ? ` · term ${sub.startDate} → ${sub.endDate}` : ''}${sub.totalValue ? ` · TCV ${formatMoney(sub.totalValue)}` : ''}${sub.plan ? ` · ${escapeHtml(sub.plan)} plan` : ''}${sub.pricingModel ? ` · ${({ flat: 'flat', seat: 'per seat', usage: 'usage-based', tiered: 'tiered' })[sub.pricingModel] || ''}` : ''}</p>
       <div class="panel" style="background:var(--warning-soft);border:none">
-        <h2 style="font-size:14px;color:var(--warning-text);margin-bottom:6px">No contract on file</h2>
-        <p style="font-size:13px;color:var(--text-2);margin:0">This vendor has a subscription record but no contract has been ingested yet. Upload the contract to see the extracted clauses and the risk score.</p>
+        <h3>Contract missing</h3>
+        <p class="panel-sub">These are saved subscription values. Without contract terms, the app can track spend and the entered renewal date, but cannot calculate a cancellation deadline or assess contract risk, price caps, or compliance.</p>
       </div>
+      ${manualSubscriptionDetails(sub)}
       <div class="actions" style="margin-top:14px">
         <button type="button" class="icon-btn" onclick="document.getElementById('contract-detail-modal').hidden = true">Close</button>
-        <button type="button" class="primary" onclick="document.getElementById('contract-detail-modal').hidden = true; switchView('contracts');">Go to Contracts</button>
+        ${contractUploadButton(sub, 'primary')}
       </div>
     `;
   }
@@ -11205,7 +11317,7 @@ function renewalCard({ s, renewal, win, risk, ev, deviations, lane, decision }) 
     </div>
 
     <div class="rc-signals">
-      ${risk ? `<div class="rc-signal risk-cell ${riskBand_.cls}" ${scoreAttributes(overallRiskExplanation(risk))}><b>${risk.overall}</b> risk</div>` : '<div class="rc-signal rc-signal-muted">No contract on file</div>'}
+      ${risk ? `<div class="rc-signal risk-cell ${riskBand_.cls}" ${scoreAttributes(overallRiskExplanation(risk))}><b>${risk.overall}</b> risk</div>` : '<div class="rc-signal rc-signal-muted" title="Renewal uses the saved date. No clause-based risk or notice deadline is available.">Contract missing</div>'}
       ${deviations.length ? `<div class="rc-signal badge danger">${deviations.length} playbook deviation${deviations.length === 1 ? '' : 's'}</div>` : (ev.requiredCount ? '<div class="rc-signal badge ok">Playbook: compliant</div>' : '')}
       ${(() => {
         const cons = consumption(s);
@@ -11965,19 +12077,23 @@ function scenarioSummary() {
   const deltas = []; // per-vendor { sub, change, baseMonthly, newMonthly, delta }
   activeSubs().forEach(sub => {
     const bm = monthlyCost(sub);
-    const risk = sub.contract ? scoreContract(sub, ctx).overall : 10;
+    const risk = sub.contract ? scoreContract(sub, ctx).overall : null;
     base.monthly += bm;
-    base.risk += risk;
-    const riskInput = `${sub.name}: ${risk}${sub.contract ? "" : " (default for a vendor without a contract)"}`;
-    baseInputs.push(riskInput);
+    if (risk != null) {
+      base.risk += risk;
+      baseInputs.push(`${sub.name}: ${risk}/100`);
+    }
     base.count++;
     const change = sc.changes[sub.id];
     const res = applyChange(sub, change);
     after.monthly += res.monthly;
     if (res.survives) {
       after.count++;
-      after.risk += (res.risk != null ? res.risk : risk);
-      afterInputs.push(riskInput);
+      if (risk != null) {
+        const afterRisk = res.risk ?? risk;
+        after.risk += afterRisk;
+        afterInputs.push(`${sub.name}: ${afterRisk}/100`);
+      }
     } else {
       base.vendorsRemoved++;
       base.annualSaved += bm * 12;
@@ -11986,16 +12102,17 @@ function scenarioSummary() {
       deltas.push({ sub, change, baseMonthly: bm, newMonthly: res.monthly, deltaMonthly: res.monthly - bm, risk, survives: res.survives, mergeToSubId: res.mergeToSubId });
     }
   });
-  const baseRiskAvg = base.count ? Math.round(base.risk / base.count) : 0;
-  const afterRiskAvg = after.count ? Math.round(after.risk / after.count) : 0;
+  const baseRiskAvg = baseInputs.length ? Math.round(base.risk / baseInputs.length) : null;
+  const afterRiskAvg = afterInputs.length ? Math.round(after.risk / afterInputs.length) : null;
   return {
     base, after, deltas,
     baseRiskAvg, afterRiskAvg,
-    baseRiskExplanation: averageScoreExplanation('Before scenario', base.risk, base.count, baseRiskAvg, baseInputs),
-    afterRiskExplanation: averageScoreExplanation('After scenario', after.risk, after.count, afterRiskAvg, afterInputs),
+    baseRiskExplanation: averageScoreExplanation('Before scenario', base.risk, baseInputs.length, baseRiskAvg, baseInputs),
+    afterRiskExplanation: averageScoreExplanation('After scenario', after.risk, afterInputs.length, afterRiskAvg, afterInputs),
     deltaMonthly: after.monthly - base.monthly,
     deltaAnnual: (after.monthly - base.monthly) * 12,
-    deltaRisk: afterRiskAvg - baseRiskAvg,
+    deltaRisk: afterRiskAvg == null || baseRiskAvg == null ? null : afterRiskAvg - baseRiskAvg,
+    unscoredAfter: after.count - afterInputs.length,
   };
 }
 
@@ -12033,6 +12150,7 @@ function renderScenarioPlanner() {
       </div>
     </div>
 
+    ${summary.unscoredAfter ? `<p class="panel-sub">${summary.unscoredAfter} retained subscriptions have no contract terms. Spend includes their saved costs. The risk average excludes them.</p>` : ''}
     <div class="stat-grid">
       <div class="stat-card">
         <span class="stat-label">Annual run-rate</span>
@@ -12051,8 +12169,8 @@ function renderScenarioPlanner() {
       </div>
       <div class="stat-card">
         <span class="stat-label">Portfolio risk</span>
-        <span class="stat-value" style="color:${summary.deltaRisk < 0 ? 'var(--success-text)' : summary.deltaRisk > 0 ? 'var(--danger-text)' : 'var(--text)'}">${scoreText(summary.afterRiskAvg, summary.afterRiskExplanation)}</span>
-        <span class="stat-sub">was ${scoreText(summary.baseRiskAvg, summary.baseRiskExplanation)} ${summary.deltaRisk !== 0 ? `· ${scoreText((summary.deltaRisk > 0 ? '+' : '') + summary.deltaRisk, `Change = after (${summary.afterRiskAvg}) minus before (${summary.baseRiskAvg}) = ${summary.deltaRisk} points.`)}` : ''}</span>
+        <span class="stat-value" style="color:${summary.deltaRisk < 0 ? 'var(--success-text)' : summary.deltaRisk > 0 ? 'var(--danger-text)' : 'var(--text)'}">${scoreText(summary.afterRiskAvg ?? '—', summary.afterRiskExplanation)}</span>
+        <span class="stat-sub">was ${scoreText(summary.baseRiskAvg ?? '—', summary.baseRiskExplanation)} ${summary.deltaRisk != null && summary.deltaRisk !== 0 ? `· ${scoreText((summary.deltaRisk > 0 ? '+' : '') + summary.deltaRisk, `Change = after (${summary.afterRiskAvg}) minus before (${summary.baseRiskAvg}) = ${summary.deltaRisk} points.`)}` : ''}</span>
       </div>
     </div>
 
@@ -12265,6 +12383,9 @@ function ownersWithAlerts() {
   const all = computeAlerts();
   const emails = new Set();
   all.forEach(a => { if (a.sub.owner?.email && a.status !== 'acknowledged') emails.add(a.sub.owner.email.toLowerCase()); });
+  missingContractSubscriptions().forEach(sub => {
+    if (sub.owner?.email) emails.add(sub.owner.email.trim().toLowerCase());
+  });
   return [...emails].sort();
 }
 
@@ -12275,6 +12396,7 @@ function renderOwnerView() {
   const ctx = portfolioCtx();
   const pb = playbook();
   const owners = ownersWithAlerts();
+  const missing = contractRemindersForOwner(email);
 
   if (!email) {
     // No owner picked yet - show a picker
@@ -12282,12 +12404,13 @@ function renderOwnerView() {
       <div class="ow-wrap">
         <div class="ow-empty">
           <h3>Who are you?</h3>
-          <p>This surface shows just your renewals. Pick your email to continue, or open a direct link from your email client.</p>
+          <p>Pick your email to see renewal alerts and missing contracts assigned to you.</p>
           <select class="rc-select ow-owner-pick">
             <option value="">Choose your email…</option>
             ${owners.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('')}
           </select>
         </div>
+        ${contractReminderList(missing, 'Contracts without an assigned owner')}
       </div>`;
     host.querySelector('.ow-owner-pick').addEventListener('change', e => setCurrentOwner(e.target.value));
     return;
@@ -12314,7 +12437,7 @@ function renderOwnerView() {
       <div class="ow-head">
         <div class="ow-greet">
           <div class="ow-hi">Hi ${escapeHtml(email.split('@')[0].split('.')[0].charAt(0).toUpperCase() + email.split('@')[0].split('.')[0].slice(1))}</div>
-          <div class="ow-sub">${alerts.length ? `You have ${alerts.length} renewal${alerts.length === 1 ? '' : 's'} that need attention.` : 'You are all caught up.'}</div>
+          <div class="ow-sub">${alerts.length || missing.length ? 'Review your open reminders below.' : 'You are all caught up.'}</div>
         </div>
         <button class="icon-btn ow-switch" id="ow-switch">Switch</button>
       </div>
@@ -12322,10 +12445,11 @@ function renderOwnerView() {
       <div class="ow-kpi-row">
         <div class="ow-kpi"><div class="ow-kpi-value" style="color:${countOverdue ? 'var(--danger-text)' : 'var(--text)'}">${countOverdue}</div><div class="ow-kpi-label">Escalated</div></div>
         <div class="ow-kpi"><div class="ow-kpi-value" style="color:${countDue ? 'var(--warning-text)' : 'var(--text)'}">${countDue}</div><div class="ow-kpi-label">Due now</div></div>
-        <div class="ow-kpi"><div class="ow-kpi-value">${alerts.length}</div><div class="ow-kpi-label">Total</div></div>
+        <div class="ow-kpi"><div class="ow-kpi-value">${alerts.length}</div><div class="ow-kpi-label">Renewal alerts</div></div>
       </div>
 
-      ${cards.length === 0 ? `<div class="ow-done">
+      ${contractReminderList(missing)}
+      ${cards.length === 0 && !missing.length ? `<div class="ow-done">
         <div class="ow-done-icon">✓</div>
         <h3>Inbox zero.</h3>
         <p>Nothing on your plate right now. Come back when the next alert fires.</p>
@@ -12424,7 +12548,7 @@ function ensureOwnerView() {
   section.id = 'owner';
   section.className = 'view';
   section.innerHTML = `
-    <div class="section-head"><div><h2>Your inbox</h2><p class="page-sub">The owner-facing surface. Shows just the renewals assigned to the current owner. Share a direct link via <code>?owner=email@example.com</code> and the recipient can act with one tap on their phone.</p></div></div>
+    <div class="section-head"><div><h2>Your inbox</h2><p class="page-sub">See renewal alerts and missing contracts assigned to the selected owner.</p></div></div>
     <div id="owner-body"></div>
   `;
   main.appendChild(section);
@@ -12462,8 +12586,7 @@ function patchSwitchViewForOwner() {
 function updateOwnerNavCount() {
   const el = document.getElementById('nav-count-owner'); if (!el) return;
   const email = currentOwnerEmail();
-  if (!email) { el.hidden = true; return; }
-  const n = alertsForOwner(email).length;
+  const n = alertsForOwner(email).length + contractRemindersForOwner(email).length;
   el.textContent = n; el.hidden = !n;
 }
 
