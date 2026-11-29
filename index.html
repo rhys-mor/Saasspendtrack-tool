@@ -21882,8 +21882,11 @@ window.PWA = {
     var gate = el('<div class="sst-gate" id="sst-gate" role="dialog" aria-modal="true" aria-labelledby="sst-paywall-title"><div class="sst-gate__card">' +
       '<div class="sst-gate__logo">SaaS Spend Track</div>' +
       '<h2 id="sst-paywall-title">Your trial has ended</h2>' +
-      '<p>Your access is paused but your data is safe. Paid checkout is temporarily unavailable. Contact us for plan availability.</p>' +
+      '<p>Your workspace is read-only after your trial ends. Contact us about annual plans or tell us how you want us to handle your workspace data.</p>' +
       '<a class="sst-btn" href="' + ANNUAL_PLANS_URL + '" target="_blank" rel="noopener">Contact us about annual plans</a>' +
+      '<a class="sst-btn sst-btn--ghost" href="mailto:hello@saasspendtrack.com?subject=Trial%20workspace%20retention%20request">Request to keep my workspace data</a>' +
+      '<a class="sst-btn sst-btn--ghost" href="mailto:hello@saasspendtrack.com?subject=Trial%20workspace%20erasure%20request">Request workspace data erasure</a>' +
+      '<p>Send the request from your workspace owner email. We’ll verify it before acting.</p>' +
       '<button class="sst-btn sst-btn--ghost" id="sst-paid">Refresh my access</button>' +
       '<div class="sst-gate__foot"><button type="button" class="sst-btn sst-btn--ghost" id="sst-logout">Sign out</button><span role="alert"></span></div>' +
       '</div></div>');

@@ -259,13 +259,15 @@ export function nudgeEmail(kind, payUrl, appUrl) {
   return { subject: m.subject, html: shell(m.heading, m.paras, m.action) };
 }
 
-export function expiredEmail(payUrl) {
+export function expiredEmail(appUrl) {
   return {
-    subject: 'Your trial has ended - upgrade to get back in',
+    subject: 'Your SaaS Spend Track trial has ended',
     html: shell('Your trial has ended', [
-      'Your 7-day trial is up and access is paused. Nothing is deleted, your data is waiting for you.',
-      'Upgrade and you are back in immediately.',
-    ], { url: payUrl, label: 'Upgrade and get back in' }),
+      'Your seven-day trial has ended. Sign in to review your account options or contact us about annual plans.',
+      '<a href="mailto:hello@saasspendtrack.com?subject=Trial%20workspace%20retention%20request">Request to keep workspace data</a>',
+      '<a href="mailto:hello@saasspendtrack.com?subject=Trial%20workspace%20erasure%20request">Request workspace data erasure</a>',
+      'Send your request from your workspace owner email. We verify requests before acting.',
+    ], { url: appUrl, label: 'View my account options' }),
   };
 }
 

@@ -47,7 +47,7 @@ export async function onRequestGet({ request, env }) {
         if(changed.meta?.changes!==1) continue;
       }
       if (cadenceEnabled && !logged.has('expired')) {
-        const m = expiredEmail(payUrl);
+        const m = expiredEmail(appUrl);
         await deliver(u.email,'expired',m);
       }
       continue;
