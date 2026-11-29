@@ -27,9 +27,9 @@ function load() {
 }
 
 const PLANS = {
-  free:       { label: 'Free',       subLimit: 10 },
-  pro:        { label: 'Pro',        subLimit: Infinity },
-  enterprise: { label: 'Enterprise', subLimit: Infinity },
+  free:       { label: 'Free',       subLimit: 10, priceAnnual: 0 },
+  pro:        { label: 'Pro',        subLimit: Infinity, priceAnnual: 3499 },
+  enterprise: { label: 'Enterprise', subLimit: Infinity, priceAnnual: 300000 },
 };
 function currentPlan() { return PLANS[state.settings.plan] ? state.settings.plan : 'free'; }
 function setPlan(p) {
@@ -59,6 +59,12 @@ function renderPricing() {
       tag.textContent = 'Current plan';
       card.appendChild(tag);
     }
+    // Set prices based on plan
+    const plan = PLANS[card.dataset.plan];
+    card.querySelector('[data-price-monthly]').textContent = 
+      plan.priceAnnual / CYCLE_MONTHS[state.settings.billingCycle || 'annual'];
+    card.querySelector('[data-suffix-monthly]').textContent = 
+      state.settings.billingCycle === 'annual' ? 'per year' : 'per month';
   });
   applyBillingCycle(state.settings.billingCycle || 'annual');
 }
@@ -2167,3 +2173,12 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('hrms-request').addEventListener('click', () => requestEnterprise('HRMS sync', document.getElementById('hrms-status')));
 });
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { FOUNDING_PRICE_USD, GROWTH_PRICE_USD };
+}
+const FOUNDING_PRICE_USD = 1499; // Founding plan annual price in USD
+const GROWTH_PRICE_USD = 2000; // Growth plan annual price in USD
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { FOUNDING_PRICE_USD, GROWTH_PRICE_USD };
+}
