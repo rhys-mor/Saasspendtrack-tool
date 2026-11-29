@@ -214,7 +214,7 @@ function renderDataSources() {
             <td>${escapeHtml(s.category || '-')}</td>
             <td class="num">${formatMoney(monthlyCost(s))}</td>
             <td>${src ? `<span class="badge info">${escapeHtml(src.connectorName)}</span>` : '<span class="badge warn">Not instrumented</span>'}</td>
-            <td>${src ? `<span class="badge ${src.confidence === 'high' ? 'ok' : src.confidence === 'medium' ? 'info' : 'warn'}">${src.confidence}</span>` : '-'}</td>
+            <td>${src ? `<span class="badge ${src.confidence === 'high' ? 'ok' : src.confidence === 'medium' ? 'info' : 'warn'}"${scoreAttributes('Assigned by source type: direct API = high, SSO = medium, anything else = low. Saved source type: ' + (src.kind || 'unknown') + '.')}>${escapeHtml(src.confidence)}</span>` : '-'}</td>
             <td>${src ? new Date(src.lastSyncAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'}</td>
             <td>${options.length ? options.map(o => `<span class="badge ${isConnected(o.id) ? 'ok' : ''}" style="margin-right:3px">${escapeHtml(o.name)}</span>`).join('') : '<span style="color:var(--text-dim);font-size:11.5px">No connector yet · <a href="#" data-manual-sub="' + s.id + '" class="link">enter seats manually</a></span>'}</td>
           </tr>`;

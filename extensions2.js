@@ -200,26 +200,34 @@ function evaluatePlaybook(sub) {
   const results = PLAYBOOK_ITEMS.map(it => {
     const rule = pb[it.id];
     if (!rule || !rule.required) return { id: it.id, label: it.label, state: 'na' };
-    const rawField = it.id === 'renewal' ? 'renewalType' : it.id === 'notice' ? 'noticeDays' : it.id === 'term' ? 'termLength' : it.id === 'priceCap' ? 'priceCapPct' : it.id;
+    const rawField = contractClauseKey(it.id);
     const actual = c[rawField];
+    const expected = [
+      rule.op === 'max' && rule.limit != null ? `≤ ${rule.limit}` : '',
+      rule.op === 'min' && rule.limit != null ? `≥ ${rule.limit}` : '',
+      rule.phrase ? `contains "${rule.phrase}"` : '',
+    ].filter(Boolean).join(' and ') || rule.expected || '';
     const present = actual != null && actual !== '';
-    if (!present) return { id: it.id, label: it.label, state: 'missing', severity: rule.severity || 'warn', expected: rule.expected || '', actual: null };
+    if (!present) return { id: it.id, label: it.label, state: 'missing', severity: rule.severity || 'warn', expected, actual: null };
+    let numericSkipped = false;
     // Numeric comparators
     if (rule.op === 'max' && rule.limit != null) {
       const num = typeof actual === 'number' ? actual : parseFloat(String(actual).match(/\d+(?:\.\d+)?/)?.[0] || 'NaN');
-      if (!isNaN(num) && num > rule.limit) return { id: it.id, label: it.label, state: 'deviation', severity: rule.severity || 'warn', expected: `≤ ${rule.limit}`, actual: String(actual) };
+      numericSkipped = Number.isNaN(num);
+      if (!numericSkipped && num > rule.limit) return { id: it.id, label: it.label, state: 'deviation', severity: rule.severity || 'warn', expected, actual: String(actual) };
     }
     if (rule.op === 'min' && rule.limit != null) {
       const num = typeof actual === 'number' ? actual : parseFloat(String(actual).match(/\d+(?:\.\d+)?/)?.[0] || 'NaN');
-      if (!isNaN(num) && num < rule.limit) return { id: it.id, label: it.label, state: 'deviation', severity: rule.severity || 'warn', expected: `≥ ${rule.limit}`, actual: String(actual) };
+      numericSkipped = Number.isNaN(num);
+      if (!numericSkipped && num < rule.limit) return { id: it.id, label: it.label, state: 'deviation', severity: rule.severity || 'warn', expected, actual: String(actual) };
     }
     // Phrase check fires on any rule that specifies a phrase (op is optional)
     if (rule.phrase) {
       if (!new RegExp(rule.phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(String(actual))) {
-        return { id: it.id, label: it.label, state: 'deviation', severity: rule.severity || 'warn', expected: `contains "${rule.phrase}"`, actual: String(actual) };
+        return { id: it.id, label: it.label, state: 'deviation', severity: rule.severity || 'warn', expected, actual: String(actual) };
       }
     }
-    return { id: it.id, label: it.label, state: 'match', expected: rule.expected || '', actual: String(actual) };
+    return { id: it.id, label: it.label, state: 'match', expected, numericSkipped, actual: String(actual) };
   });
   const required = results.filter(r => r.state !== 'na');
   const match = required.filter(r => r.state === 'match').length;
@@ -232,13 +240,14 @@ function renderPlaybook() {
   const pb = playbook();
   const subs = state.subscriptions.filter(s => s.contract);
   const evals = subs.map(s => ({ s, e: evaluatePlaybook(s) })).filter(x => x.e.requiredCount > 0);
-  const avg = evals.length ? Math.round(evals.reduce((a, b) => a + b.e.score, 0) / evals.length) : null;
+  const scoreSum = evals.reduce((sum, x) => sum + x.e.score, 0);
+  const avg = evals.length ? Math.round(scoreSum / evals.length) : null;
   const requiredCount = Object.values(pb).filter(r => r.required).length;
 
   host.innerHTML = `
     <div class="stat-grid">
       <div class="stat-card"><span class="stat-label">Rules on the playbook</span><span class="stat-value">${requiredCount}</span><span class="stat-sub">of ${PLAYBOOK_ITEMS.length} clauses covered</span></div>
-      <div class="stat-card"><span class="stat-label">Portfolio compliance</span><span class="stat-value">${avg == null ? '-' : avg + '%'}</span><span class="stat-sub">avg across ${evals.length} scored contracts</span></div>
+      <div class="stat-card"><span class="stat-label">Portfolio compliance</span><span class="stat-value">${avg == null ? '-' : scoreText(avg + '%', averageScoreExplanation('Portfolio playbook compliance', scoreSum, evals.length, avg, evals.map(({s, e}) => `${s.name}: ${e.score}%`)))}</span><span class="stat-sub">avg across ${evals.length} scored contracts</span></div>
       <div class="stat-card"><span class="stat-label">Contracts with deviation</span><span class="stat-value" style="color:var(--danger-text)">${evals.filter(x => x.e.results.some(r => r.state === 'deviation' || r.state === 'missing')).length}</span><span class="stat-sub">at least one rule failing</span></div>
       <div class="stat-card"><span class="stat-label">Deviation signals</span><span class="stat-value">${evals.reduce((a, x) => a + x.e.results.filter(r => r.state === 'deviation' || r.state === 'missing').length, 0)}</span><span class="stat-sub">across the portfolio</span></div>
     </div>
@@ -282,7 +291,7 @@ function renderPlaybook() {
         </tr></thead><tbody>
           ${evals.sort((a, b) => a.e.score - b.e.score).map(({ s, e }) => `<tr>
             <td><a href="#" class="link" data-vendor-nav="${s.id}"><b>${escapeHtml(s.name)}</b></a></td>
-            <td class="num"><span class="badge ${e.score >= 90 ? 'ok' : e.score >= 70 ? 'warn' : 'danger'}">${e.score}%</span></td>
+            <td class="num"><span class="badge ${e.score >= 90 ? 'ok' : e.score >= 70 ? 'warn' : 'danger'}"${scoreAttributes(playbookScoreExplanation(e))}>${e.score}%</span></td>
             ${e.results.filter(r => r.state !== 'na').map(r => {
               const cls = r.state === 'match' ? 'ok' : r.state === 'deviation' ? 'warn' : 'danger';
               const sym = r.state === 'match' ? '✓' : r.state === 'deviation' ? '≠' : '✗';

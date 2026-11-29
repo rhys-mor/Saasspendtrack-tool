@@ -13,18 +13,20 @@ function computeDeptRisk() {
     const dept = sub.team || 'Unassigned';
     const m = monthlyCost(sub);
     const r = scoreContract(sub, ctx);
-    if (!byDept[dept]) byDept[dept] = { dept, contracts: 0, totalMonthly: 0, riskSum: 0, maxRisk: 0, topVendor: null, topRisk: 0 };
+    if (!byDept[dept]) byDept[dept] = { dept, contracts: 0, totalMonthly: 0, riskSum: 0, maxRisk: 0, topVendor: null, topRisk: 0, riskInputs: [] };
     const b = byDept[dept];
     b.contracts++; b.totalMonthly += m;
     b.riskSum += r.overall;
+    b.riskInputs.push(`${sub.name}: ${r.overall}/100`);
     b.maxRisk = Math.max(b.maxRisk, r.overall);
-    if (r.overall > b.topRisk) { b.topRisk = r.overall; b.topVendor = sub.name; b.topSubId = sub.id; }
+    if (r.overall > b.topRisk) { b.topRisk = r.overall; b.topVendor = sub.name; b.topSubId = sub.id; b.topRiskDetails = r; }
     // weighted exposure: fraction of year spent × risk fraction
     b.exposure = (b.exposure || 0) + (r.overall / 100) * m * 12;
   });
   return Object.values(byDept).map(b => ({
     ...b,
     avgRisk: Math.round(b.riskSum / b.contracts),
+    avgRiskExplanation: averageScoreExplanation(b.dept + " average risk", b.riskSum, b.contracts, Math.round(b.riskSum / b.contracts), b.riskInputs),
     exposure: Math.round(b.exposure),
   })).sort((a, b) => b.exposure - a.exposure);
 }
@@ -63,10 +65,10 @@ function renderDeptRiskPanel() {
             return `<div class="dept-risk-row">
               <span class="chart-label"><a href="#" class="link" data-dept-filter="${escapeHtml(r.dept)}">${escapeHtml(r.dept)}</a></span>
               <div style="display:flex;flex-direction:column;gap:3px;flex:1">
-                <div class="chart-bar" title="Avg risk: ${r.avgRisk}/100 (across ${r.contracts} contracts)"><div class="chart-bar-fill" style="--w:${avgPct.toFixed(1)}%;background:#2563eb"></div></div>
+                <div class="chart-bar"${scoreAttributes(r.avgRiskExplanation)}><div class="chart-bar-fill" style="--w:${avgPct.toFixed(1)}%;background:#2563eb"></div></div>
                 <div class="chart-bar" title="Annualised exposure: ${formatMoney(r.exposure)}"><div class="chart-bar-fill" style="--w:${expPct.toFixed(1)}%;background:#dc2626"></div></div>
               </div>
-              <span class="chart-value" style="min-width:120px"><div style="font-size:11px;color:var(--text-dim)">${r.avgRisk} · ${r.contracts} contracts</div><div style="font-weight:600">${formatMoney(r.exposure)}</div></span>
+              <span class="chart-value" style="min-width:120px"><div style="font-size:11px;color:var(--text-dim)">${scoreText(r.avgRisk, r.avgRiskExplanation)} · ${r.contracts} contracts</div><div style="font-weight:600">${formatMoney(r.exposure)}</div></span>
             </div>`;
           }).join('')}
         </div>
@@ -77,9 +79,9 @@ function renderDeptRiskPanel() {
           <tbody>${rows.map(r => `<tr>
             <td><a href="#" class="link" data-dept-filter="${escapeHtml(r.dept)}"><b>${escapeHtml(r.dept)}</b></a></td>
             <td class="num">${r.contracts}</td>
-            <td class="num"><span class="badge ${riskBand(r.avgRisk).cls}">${r.avgRisk}</span></td>
+            <td class="num"><span class="badge ${riskBand(r.avgRisk).cls}"${scoreAttributes(r.avgRiskExplanation)}>${r.avgRisk}</span></td>
             <td class="num">${formatMoney(r.exposure)}</td>
-            <td>${r.topVendor ? `<a href="#" class="link" data-vendor-nav="${r.topSubId}">${escapeHtml(r.topVendor)}</a> · <span style="color:var(--text-dim)">${r.topRisk}</span>` : '-'}</td>
+            <td>${r.topVendor ? `<a href="#" class="link" data-vendor-nav="${r.topSubId}">${escapeHtml(r.topVendor)}</a> · <span style="color:var(--text-dim)">${scoreText(r.topRisk, overallRiskExplanation(r.topRiskDetails))}</span>` : '-'}</td>
           </tr>`).join('')}
           <tr style="background:var(--panel-2);font-weight:700"><td>Portfolio total</td><td class="num">${rows.reduce((s, r) => s + r.contracts, 0)}</td><td class="num">-</td><td class="num">${formatMoney(totalExposure)}</td><td>-</td></tr>
           </tbody>
@@ -145,7 +147,7 @@ async function exportPlaybookReview() {
         <div><div style="font-size:11px;color:#667085;text-transform:uppercase;letter-spacing:0.06em;font-weight:600">Date</div><div style="font-size:16px;font-weight:600;margin-top:4px">${now.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
         <div><div style="font-size:11px;color:#667085;text-transform:uppercase;letter-spacing:0.06em;font-weight:600">Playbook rules</div><div style="font-size:16px;font-weight:600;margin-top:4px">${activeRules.length} active</div></div>
         <div><div style="font-size:11px;color:#667085;text-transform:uppercase;letter-spacing:0.06em;font-weight:600">Contracts scored</div><div style="font-size:16px;font-weight:600;margin-top:4px">${scored.length}</div></div>
-        <div><div style="font-size:11px;color:#667085;text-transform:uppercase;letter-spacing:0.06em;font-weight:600">Portfolio compliance</div><div style="font-size:16px;font-weight:600;margin-top:4px;color:${avg >= 80 ? '#067647' : avg >= 60 ? '#b45308' : '#b42318'}">${avg}%</div></div>
+        <div><div style="font-size:11px;color:#667085;text-transform:uppercase;letter-spacing:0.06em;font-weight:600">Portfolio compliance</div><div style="font-size:16px;font-weight:600;margin-top:4px;color:${avg >= 80 ? '#067647' : avg >= 60 ? '#b45308' : '#b42318'}" title="${escapeHtml(averageScoreExplanation('Portfolio playbook compliance', scored.reduce((sum, x) => sum + x.e.score, 0), scored.length, avg))}">${avg}%</div></div>
       </div>
     </div>
   `;
@@ -154,6 +156,7 @@ async function exportPlaybookReview() {
     <div style="padding:30px 56px">
       <h2 style="font-size:18px;margin:0 0 14px;color:#101828">Executive summary</h2>
       <p style="font-size:13px;line-height:1.6;color:#344054;margin:0 0 10px">The portfolio holds <b>${scored.length}</b> contracts. The playbook defines <b>${activeRules.length}</b> required clauses. Scoring against those rules shows portfolio-wide compliance of <b>${avg}%</b>, with <b>${withIssues.length}</b> contracts carrying at least one deviation or missing clause and <b>${totalDeviations}</b> deviation signals in total.</p>
+      <p style="font-size:13px;color:#344054">Each contract’s score is matched required clauses divided by total required clauses, multiplied by 100 and rounded. Portfolio compliance is the rounded mean of contract scores.</p>
       <p style="font-size:13px;line-height:1.6;color:#344054;margin:0 0 20px">Of the scored contracts, <b>${compliant.length}</b> are in full compliance with the playbook. The remaining <b>${withIssues.length}</b> are detailed below, with per-clause findings and recommended actions for each.</p>
 
       <h3 style="font-size:13px;margin:22px 0 8px;color:#475467;text-transform:uppercase;letter-spacing:0.06em">Active playbook rules</h3>
@@ -195,7 +198,7 @@ async function exportPlaybookReview() {
             <td style="padding:7px 10px;border-bottom:1px solid #e4e7ec"><b>${escapeHtml(s.name)}</b></td>
             <td style="padding:7px 10px;border-bottom:1px solid #e4e7ec;color:#475467">${escapeHtml(s.team || '-')}</td>
             <td style="padding:7px 10px;border-bottom:1px solid #e4e7ec;text-align:right;font-variant-numeric:tabular-nums">${formatMoney(monthlyCost(s) * 12)}</td>
-            <td style="padding:7px 10px;border-bottom:1px solid #e4e7ec;text-align:right;color:${scoreColour};font-weight:600">${e.score}%</td>
+            <td style="padding:7px 10px;border-bottom:1px solid #e4e7ec;text-align:right;color:${scoreColour};font-weight:600" title="${escapeHtml(playbookScoreExplanation(e))}">${e.score}%</td>
             <td style="padding:7px 10px;border-bottom:1px solid #e4e7ec;text-align:right">${deviations || '-'}</td>
           </tr>`;
         }).join('')}</tbody>
@@ -218,7 +221,7 @@ async function exportPlaybookReview() {
             </div>
             <div style="text-align:right">
               <div style="font-size:11px;color:#667085;text-transform:uppercase;letter-spacing:0.06em;font-weight:600">Compliance</div>
-              <div style="font-size:22px;font-weight:700;color:${e.score >= 70 ? '#b45308' : '#b42318'}">${e.score}%</div>
+              <div style="font-size:22px;font-weight:700;color:${e.score >= 70 ? '#b45308' : '#b42318'}" title="${escapeHtml(playbookScoreExplanation(e))}">${e.score}%</div>
             </div>
           </div>
           <table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e4e7ec">

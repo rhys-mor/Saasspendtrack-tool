@@ -57,7 +57,7 @@ function renderOwnerView() {
 
   const alerts = alertsForOwner(email);
   const subInfo = (sub) => {
-    const risk = sub.contract ? scoreContract(sub, ctx).overall : null;
+    const risk = sub.contract ? scoreContract(sub, ctx) : null;
     const win = computeNoticeWindow(sub);
     const ev = sub.contract ? evaluatePlaybook(sub) : null;
     const devs = ev ? ev.results.filter(r => r.state === 'deviation' || r.state === 'missing') : [];
@@ -117,8 +117,8 @@ function renderOwnerView() {
             </div>
             <div class="ow-fact">
               <div class="ow-fact-label">Risk</div>
-              <div class="ow-fact-value">${risk != null ? risk : '-'}</div>
-              <div class="ow-fact-sub">${risk != null ? riskBand(risk).label : 'no contract'}</div>
+              <div class="ow-fact-value">${risk ? scoreText(risk.overall, overallRiskExplanation(risk)) : '-'}</div>
+              <div class="ow-fact-sub">${risk ? riskBand(risk.overall).label : 'no contract'}</div>
             </div>
             <div class="ow-fact">
               <div class="ow-fact-label">Alerts</div>

@@ -57,12 +57,15 @@ function scenarioSummary() {
   const ctx = portfolioCtx();
   const base = { monthly: 0, risk: 0, count: 0, vendorsRemoved: 0, annualSaved: 0, contractsAtRisk: 0 };
   const after = { monthly: 0, risk: 0, count: 0 };
+  const baseInputs = [], afterInputs = [];
   const deltas = []; // per-vendor { sub, change, baseMonthly, newMonthly, delta }
   activeSubs().forEach(sub => {
     const bm = monthlyCost(sub);
     const risk = sub.contract ? scoreContract(sub, ctx).overall : 10;
     base.monthly += bm;
     base.risk += risk;
+    const riskInput = `${sub.name}: ${risk}${sub.contract ? "" : " (default for a vendor without a contract)"}`;
+    baseInputs.push(riskInput);
     base.count++;
     const change = sc.changes[sub.id];
     const res = applyChange(sub, change);
@@ -70,6 +73,7 @@ function scenarioSummary() {
     if (res.survives) {
       after.count++;
       after.risk += (res.risk != null ? res.risk : risk);
+      afterInputs.push(riskInput);
     } else {
       base.vendorsRemoved++;
       base.annualSaved += bm * 12;
@@ -83,6 +87,8 @@ function scenarioSummary() {
   return {
     base, after, deltas,
     baseRiskAvg, afterRiskAvg,
+    baseRiskExplanation: averageScoreExplanation('Before scenario', base.risk, base.count, baseRiskAvg, baseInputs),
+    afterRiskExplanation: averageScoreExplanation('After scenario', after.risk, after.count, afterRiskAvg, afterInputs),
     deltaMonthly: after.monthly - base.monthly,
     deltaAnnual: (after.monthly - base.monthly) * 12,
     deltaRisk: afterRiskAvg - baseRiskAvg,
@@ -141,8 +147,8 @@ function renderScenarioPlanner() {
       </div>
       <div class="stat-card">
         <span class="stat-label">Portfolio risk</span>
-        <span class="stat-value" style="color:${summary.deltaRisk < 0 ? 'var(--success-text)' : summary.deltaRisk > 0 ? 'var(--danger-text)' : 'var(--text)'}">${summary.afterRiskAvg}</span>
-        <span class="stat-sub">was ${summary.baseRiskAvg} ${summary.deltaRisk !== 0 ? `· ${summary.deltaRisk > 0 ? '+' : ''}${summary.deltaRisk}` : ''}</span>
+        <span class="stat-value" style="color:${summary.deltaRisk < 0 ? 'var(--success-text)' : summary.deltaRisk > 0 ? 'var(--danger-text)' : 'var(--text)'}">${scoreText(summary.afterRiskAvg, summary.afterRiskExplanation)}</span>
+        <span class="stat-sub">was ${scoreText(summary.baseRiskAvg, summary.baseRiskExplanation)} ${summary.deltaRisk !== 0 ? `· ${scoreText((summary.deltaRisk > 0 ? '+' : '') + summary.deltaRisk, `Change = after (${summary.afterRiskAvg}) minus before (${summary.baseRiskAvg}) = ${summary.deltaRisk} points.`)}` : ''}</span>
       </div>
     </div>
 
@@ -181,13 +187,13 @@ function renderScenarioPlanner() {
         <div class="sc-stack">
           ${subs.map(s => {
             const change = sc.changes[s.id];
-            const risk = s.contract ? scoreContract(s, portfolioCtx()).overall : null;
+            const risk = s.contract ? scoreContract(s, portfolioCtx()) : null;
             return `<div class="sc-row ${change && change.action !== 'keep' ? 'changed' : ''}">
               <div class="sc-row-main">
                 <div class="rc-vendor">
                   <div class="avatar" style="background:${avatarColor(s.name)}">${initials(s.name)}</div>
                   <div><div class="rc-name"><a href="#" class="vendor-link" data-vendor-nav="${s.id}">${escapeHtml(s.name)}</a></div>
-                       <div class="rc-meta">${escapeHtml(s.team || '-')} · ${formatMoney(monthlyCost(s))}/mo · ${formatMoney(monthlyCost(s)*12)}/yr${risk != null ? ` · risk ${risk}` : ''}</div></div>
+                       <div class="rc-meta">${escapeHtml(s.team || '-')} · ${formatMoney(monthlyCost(s))}/mo · ${formatMoney(monthlyCost(s)*12)}/yr${risk != null ? ` · risk ${scoreText(risk.overall, overallRiskExplanation(risk))}` : ''}</div></div>
                 </div>
               </div>
               <div class="sc-row-actions">

@@ -342,11 +342,12 @@ const _ANSWERERS = {
     };
   },
   top_risk(p) {
-    const vs = _vendors().filter(v => v.riskScore != null || typeof calcRiskScore === 'function');
-    const scored = vs.map(v => ({ v, score: v.riskScore ?? (typeof calcRiskScore === 'function' ? calcRiskScore(v).total : 0) })).sort((a, b) => b.score - a.score).slice(0, 10);
+    const context = portfolioCtx();
+    const scored = _vendors().filter(v => v.contract).map(v => ({ v, risk: scoreContract(v, context) }))
+      .sort((a, b) => b.risk.overall - a.risk.overall).slice(0, 10);
     return {
       headline: `Top risk contracts`,
-      body: scored.map(x => `<div class="ai-grid-row"><span>${escapeHtml(x.v.name)}</span><span class="dim">${escapeHtml(x.v.department || '-')}</span><b>${Math.round(x.score)}/100</b></div>`).join(''),
+      body: scored.map(x => `<div class="ai-grid-row"><span>${escapeHtml(x.v.name)}</span><span class="dim">${escapeHtml(x.v.department || '-')}</span><b>${scoreText(x.risk.overall + "/100", overallRiskExplanation(x.risk))}</b></div>`).join(''),
       trace: `intent=top_risk n=${scored.length}`,
     };
   },

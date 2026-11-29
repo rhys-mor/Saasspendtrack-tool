@@ -431,8 +431,7 @@ function deepExtract(text) {
 
 /* ---------------------------------------------------------------- RISK ENGINE
    Dimensions scored 0-100 (higher = more risk). Each dimension has a set of
-   signal functions that emit {score, reason}. Portfolio risk is the vendor-cost
-   weighted mean. */
+   signal functions that emit {score, reason}. Portfolio risk in Risk Analytics is the mean of contract scores. */
 const RISK_DIMS = [
   { id: 'financial',   label: 'Financial',             colour: '#dc2626' },
   { id: 'legal',       label: 'Legal',                 colour: '#b45309' },
@@ -454,23 +453,23 @@ function scoreContract(sub, portfolioCtx = {}) {
   };
 
   // FINANCIAL
-  if (c.autoRenew && !c.noticeDays)        add('financial', 85, 'Auto-renew with no notice period on file: can lock in next term silently', 'danger');
-  else if (c.autoRenew && c.noticeDays > 60) add('financial', 55, `Auto-renew with ${c.noticeDays}-day notice window: easy to miss`, 'warn');
+  if (c.autoRenew && !c.noticeDays)        add('financial', 85, 'Auto-renew with no confirmed notice period available', 'danger');
+  else if (c.autoRenew && c.noticeDays > 60) add('financial', 55, `Auto-renew with ${c.noticeDays}-day notice window exceeds 60 days`, 'warn');
   if (c.priceCapPct == null && c.renewalType !== 'Manual renewal')
-                                           add('financial', 60, 'No price-escalation cap in extracted terms: uplift is uncapped', 'warn');
+                                           add('financial', 60, 'No price-escalation cap in extracted terms: no cap was found in the saved fields', 'warn');
   else if (c.priceCapPct != null && c.priceCapPct >= 8)
-                                           add('financial', 45, `Price cap of ${c.priceCapPct}% is above the 5-7% market norm`, 'warn');
+                                           add('financial', 45, `Price cap of ${c.priceCapPct}% is meets or exceeds the 8% threshold`, 'warn');
   if (sub.cost >= 10000 && sub.cycle === 'yearly')
-                                           add('financial', 35, 'Single large annual payment: cash-flow lumpy; consider monthly or quarterly', 'info');
+                                           add('financial', 35, `Annual payment ${formatMoney(sub.cost)} meets the 10,000 threshold`, 'info');
   // paid-but-overdue history via invoices
   const overdue = state.invoices?.filter(i => i.subId === sub.id && invoiceStatus(i) === 'overdue').length || 0;
-  if (overdue >= 1)                        add('financial', 50 + overdue * 10, `${overdue} overdue invoice${overdue > 1 ? 's' : ''} on file`, 'warn');
+  if (overdue >= 1)                        add('financial', 50 + overdue * 10, `${overdue} overdue invoice${overdue > 1 ? 's' : ''} on file (50 + 10 × ${overdue}, capped at 100)`, 'warn');
 
   // LEGAL
   if (!c.governingLaw)                     add('legal', 35, 'Governing law not extracted: jurisdiction unclear', 'info');
   else if (/delaware|new york|california|texas/i.test(c.governingLaw) && !/india|singapore/i.test(c.governingLaw))
                                            add('legal', 45, `Governed by ${c.governingLaw}: disputes handled outside India`, 'warn');
-  if (!c.liabilityCap)                     add('legal', 55, 'No limitation-of-liability extracted: exposure is unbounded on paper', 'warn');
+  if (!c.liabilityCap)                     add('legal', 55, 'No limitation-of-liability extracted: no cap was found in the saved fields', 'warn');
   else if (/no\s+cap|unlimited|no\s+limit/i.test(c.liabilityCap || ''))
                                            add('legal', 85, 'Liability stated as unlimited', 'danger');
   if (!c.indemnity)                        add('legal', 30, 'No indemnification clause identified', 'info');
@@ -490,10 +489,10 @@ function scoreContract(sub, portfolioCtx = {}) {
   // USAGE (from licences and invoices)
   const cons = typeof consumption === 'function' ? consumption(sub) : null;
   if (cons) {
-    if (cons.utilizationPct < 50)          add('usage', 80, `Only ${cons.utilizationPct}% of seats used; ${formatMoney(cons.unusedCostMonthly)}/mo wasted`, 'danger');
-    else if (cons.utilizationPct < 70)     add('usage', 55, `${cons.utilizationPct}% utilisation: reclaimable seats at renewal`, 'warn');
-    if (cons.assigned === cons.total)      add('usage', 25, 'All seats assigned: no buffer for new hires', 'info');
-  } else if (sub.cost >= 1000)             add('usage', 30, 'No licence-usage data captured: cannot validate seat value', 'info');
+    if (cons.utilizationPct < 50)          add('usage', 80, `${cons.utilizationPct}% of seats used (below 50%); ${formatMoney(cons.unusedCostMonthly)}/mo wasted`, 'danger');
+    else if (cons.utilizationPct < 70)     add('usage', 55, `${cons.utilizationPct}% utilisation (at least 50% and below 70%)`, 'warn');
+    if (cons.assigned === cons.total)      add('usage', 25, 'All purchased seats are assigned', 'info');
+  } else if (sub.cost >= 1000)             add('usage', 30, 'No licence-usage data captured and period spend is at least 1,000', 'info');
 
   // DATA & SECURITY
   if (!c.dpa)                              add('data', 50, 'No DPA / data-processing terms identified', 'warn');
@@ -511,8 +510,8 @@ function scoreContract(sub, portfolioCtx = {}) {
   const monthly = monthlyCost(sub);
   const total = portfolioCtx.totalMonthly || 1;
   const share = (monthly / total) * 100;
-  if (share > 15)                          add('vendor', 70, `${share.toFixed(1)}% of total software spend sits on one vendor`, 'warn');
-  else if (share > 8)                      add('vendor', 45, `${share.toFixed(1)}% of total spend`, 'info');
+  if (share > 15)                          add('vendor', 70, `${share.toFixed(1)}% of total software spend exceeds 15%`, 'warn');
+  else if (share > 8)                      add('vendor', 45, `${share.toFixed(1)}% of total spend exceeds 8% and is at most 15%`, 'info');
   const sameCategory = (portfolioCtx.byCategory?.[sub.category] || 0);
   if (sameCategory >= 3)                   add('vendor', 35, `${sameCategory} tools in '${sub.category}': consolidation opportunity`, 'info');
 
@@ -539,9 +538,151 @@ function riskBand(score) {
   if (score >= 30) return { label: 'Medium',   cls: 'info' };
   return { label: 'Low', cls: 'ok' };
 }
+function scoreAttributes(explanation) {
+  return ` tabindex="0" data-score-explanation="${escapeHtml(explanation)}"`;
+}
+
+function scoreText(value, explanation) {
+  return `<span${scoreAttributes(explanation)}>${escapeHtml(value)}</span>`;
+}
+
+function riskDimensionExplanation(label, dimension) {
+  const { score, signals } = dimension;
+  if (!signals.length) return `${label}: ${score}/100. No scoring rule triggered. The default for an unflagged dimension is 10.`;
+  return [
+    `${label}: ${score}/100. The highest triggered rule determines the score. Rule points are not added.`,
+    ...signals.map(signal => `${signal.score} points · ${signal.reason}`),
+  ].join('\n');
+}
+
+function averageScoreExplanation(label, sum, count, result, inputs = []) {
+  const formula = count ? `Round(${sum} ÷ ${count}) = ${result}. Each item counts equally.` : 'There are no items to average.';
+  return [label + ': ' + formula, ...inputs].join('\n');
+}
+
+function overallRiskExplanation(risk) {
+  const dimensions = RISK_DIMS.map(d => risk.perDim[d.id]);
+  const sum = dimensions.reduce((total, d) => total + d.score, 0);
+  return [
+    averageScoreExplanation(`Overall risk (${riskBand(risk.overall).label})`, sum, dimensions.length, risk.overall),
+    'Risk bands: 0–29 Low, 30–49 Medium, 50–69 High, 70–100 Critical.',
+    ...RISK_DIMS.map(d => riskDimensionExplanation(d.label, risk.perDim[d.id])),
+  ].join('\n\n');
+}
+
+function contractClauseKey(id) {
+  return ({ renewal: 'renewalType', notice: 'noticeDays', term: 'termLength', priceCap: 'priceCapPct' })[id] || id;
+}
+
+function explainClauseCoverage(c, clauses, label) {
+  const present = clauses.filter(clause => {
+    const value = c[contractClauseKey(clause.id)];
+    return value != null && value !== '';
+  });
+  return {
+    count: present.length,
+    explanation: [`${label}: ${present.length} of ${clauses.length} fields have a saved value.`,
+      'Captured: ' + (present.map(clause => clause.label).join(', ') || 'None') + '.'].join('\n'),
+  };
+}
+
+function playbookScoreExplanation(e) {
+  const required = e.results.filter(rule => rule.state !== 'na');
+  const matched = required.filter(rule => rule.state === 'match').length;
+  return [
+    `Playbook compliance: round(${matched} matched ÷ ${required.length} required × 100) = ${e.score}%.`,
+    ...required.map(rule => {
+      const state = ({ match: 'Matched', missing: 'Missing', deviation: 'Deviation' })[rule.state];
+      return `${rule.label}: ${state}. Required: ${rule.expected || 'clause present'}. Saved: ${rule.actual ?? 'none'}.${rule.numericSkipped ? ' The saved value could not be read as a number, so the numeric rule was skipped.' : ''}`;
+    }),
+  ].join('\n');
+}
+
+/* One fixed tooltip avoids clipping inside scrolling tables and modals. */
+(() => {
+  const selector = '[data-score-explanation]';
+  const tooltip = document.createElement('div');
+  tooltip.id = 'score-explanation-tooltip';
+  tooltip.setAttribute('role', 'tooltip');
+  tooltip.hidden = true;
+  document.body.append(tooltip);
+  let owner;
+  let pinned = false;
+  let hideTimer;
+
+  function clear() {
+    clearTimeout(hideTimer);
+    owner?.removeAttribute('aria-describedby');
+    owner = null;
+    pinned = false;
+    tooltip.hidden = true;
+  }
+  function show(target) {
+    clearTimeout(hideTimer);
+    if (owner !== target) {
+      clear();
+      owner = target;
+    }
+    target.setAttribute('aria-describedby', tooltip.id);
+    tooltip.textContent = target.dataset.scoreExplanation;
+    tooltip.hidden = false;
+    const rect = target.getBoundingClientRect();
+    const x = Math.max(8, Math.min(rect.left, window.innerWidth - tooltip.offsetWidth - 8));
+    const below = rect.bottom + 6;
+    const y = below + tooltip.offsetHeight <= window.innerHeight - 8
+      ? below : Math.max(8, rect.top - tooltip.offsetHeight - 6);
+    tooltip.style.left = x + 'px';
+    tooltip.style.top = y + 'px';
+  }
+  function queueHide() {
+    clearTimeout(hideTimer);
+    if (!pinned) hideTimer = setTimeout(() => {
+      if (owner !== document.activeElement) clear();
+    }, 180);
+  }
+  function targetOf(event) {
+    return event.target.closest?.(selector);
+  }
+  document.addEventListener('pointerover', event => {
+    if (tooltip.contains(event.target)) return clearTimeout(hideTimer);
+    const target = targetOf(event);
+    if (target && !pinned) show(target);
+  });
+  document.addEventListener('pointerout', event => {
+    if (tooltip.contains(event.relatedTarget)) return;
+    if (targetOf(event) === owner || tooltip.contains(event.target)) queueHide();
+  });
+  document.addEventListener('focusin', event => {
+    const target = targetOf(event);
+    if (target) show(target);
+  });
+  document.addEventListener('focusout', event => {
+    if (targetOf(event) === owner && !pinned) clear();
+  });
+  document.addEventListener('click', event => {
+    if (tooltip.contains(event.target)) return;
+    const target = targetOf(event);
+    if (!target || (target === owner && pinned)) { clear(); return; }
+    show(target);
+    pinned = true;
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !owner) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    clear();
+  }, true);
+  window.addEventListener('resize', clear);
+  window.addEventListener('scroll', event => {
+    if (!owner || tooltip.contains(event.target)) return;
+    if (owner.isConnected && owner === document.activeElement) show(owner);
+    else clear();
+  }, true);
+})();
+
 function recommendedAction(dim, signals) {
   if (!signals.length) return null;
-  const top = signals.sort((a, b) => b.score - a.score)[0];
+  const top = [...signals].sort((a, b) => b.score - a.score)[0];
   const actions = {
     financial: 'Add a price-cap clause at next renegotiation; set an owner acknowledgement 90 days before the act-by date.',
     legal: 'Ask the vendor to add a mutual liability cap of 12 months\' fees and a limited indemnity for IP infringement.',
@@ -560,7 +701,7 @@ function riskPillsFor(sub) {
   if (!sub.contract) return '';
   const r = scoreContract(sub, portfolioCtx());
   const b = riskBand(r.overall);
-  return `<span class="badge ${b.cls}" title="Overall contract risk ${r.overall}/100">${b.label} risk · ${r.overall}</span>`;
+  return `<span class="badge ${b.cls}" ${scoreAttributes(overallRiskExplanation(r))}>${b.label} risk · ${r.overall}</span>`;
 }
 
 /* ---------------------------------------------------------------- CONTRACT INGESTION v2 */
@@ -743,11 +884,11 @@ function renderContractsV2() {
         <td><div class="name-cell"><div class="avatar" style="background:${avatarColor(s.name)}">${initials(s.name)}</div>
           <div><div style="font-weight:600">${escapeHtml(s.name)}</div><div style="color:var(--text-dim);font-size:11px">${escapeHtml(s.contract.termLength || '-')} · ${escapeHtml(s.contract.renewalType || '-')}</div></div></div></td>
         <td>${INDUSTRIES[customerIndustry()].label.split(' ')[0]}</td>
-        <td class="num"><span class="badge ${b.cls}">${r.overall}</span></td>
+        <td class="num"><span class="badge ${b.cls}"${scoreAttributes(overallRiskExplanation(r))}>${r.overall}</span></td>
         ${RISK_DIMS.map(d => {
           const sc = r.perDim[d.id].score;
           const band = riskBand(sc);
-          return `<td class="num"><span class="risk-cell ${band.cls}" title="${d.label}: ${sc}/100${r.perDim[d.id].signals[0] ? ' - ' + r.perDim[d.id].signals[0].reason : ''}">${sc}</span></td>`;
+          return `<td class="num"><span class="risk-cell ${band.cls}"${scoreAttributes(riskDimensionExplanation(d.label, r.perDim[d.id]))}>${sc}</span></td>`;
         }).join('')}
         <td>${win ? `${win.cancelBy.toLocaleDateString('en-US',{month:'short',day:'numeric'})} · ${win.daysLeft}d` : '-'}</td>
         <td class="actions-cell"><button class="icon-btn" data-contract-detail="${s.id}">Review</button></td>
@@ -760,6 +901,16 @@ function openContractDetail(id) {
   const sub = state.subscriptions.find(s => s.id === id); if (!sub) return;
   const r = scoreContract(sub, portfolioCtx());
   const c = sub.contract || {};
+  const coverage = explainClauseCoverage(c, CLAUSE_LIBRARY, 'Clauses captured');
+  const triggered = Object.values(r.signals).flat();
+  const signalExplanation = [
+    'Total number of triggered scoring rules across the eight dimensions.',
+    ...RISK_DIMS.map(d => `${d.label}: ${r.perDim[d.id].signals.length}`),
+  ].join('\n');
+  const notice = computeNoticeWindow(sub);
+  const noticeExplanation = notice
+    ? `Days to act by = days from today to ${notice.cancelBy.toLocaleDateString()}. Cancellation date = ${notice.renewal.toLocaleDateString()} minus ${c.noticeDays} notice days.`
+    : 'A cancellation deadline needs a renewal date and an applicable notice period.';
   const back = document.getElementById('contract-detail-modal');
   back.hidden = false;
   const modal = back.querySelector('.modal');
@@ -767,10 +918,10 @@ function openContractDetail(id) {
     <h2>${escapeHtml(sub.name)} · Contract review</h2>
     <p class="contract-summary" style="margin-bottom:14px">${escapeHtml(sub.category || '')} · ${escapeHtml(sub.team || '')} · ${formatMoney(sub.cost)} ${sub.cycle} · renewal ${sub.renewal || '-'}</p>
     <div class="stat-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:16px">
-      <div class="stat-card" style="cursor:default"><span class="stat-label">Overall risk</span><span class="stat-value" style="color:var(--${riskBand(r.overall).cls}-text,var(--text))">${r.overall}</span><span class="stat-sub">${riskBand(r.overall).label}</span></div>
-      <div class="stat-card" style="cursor:default"><span class="stat-label">Clauses captured</span><span class="stat-value">${Object.values(c).filter(v => v).length}</span><span class="stat-sub">of ${CLAUSE_LIBRARY.length}</span></div>
-      <div class="stat-card" style="cursor:default"><span class="stat-label">Signals flagged</span><span class="stat-value">${Object.values(r.signals).flat().length}</span><span class="stat-sub">across all dimensions</span></div>
-      <div class="stat-card" style="cursor:default"><span class="stat-label">Notice window</span><span class="stat-value">${computeNoticeWindow(sub)?.daysLeft ?? '-'}</span><span class="stat-sub">days to act by</span></div>
+      <div class="stat-card" style="cursor:default"><span class="stat-label">Overall risk</span><span class="stat-value" style="color:var(--${riskBand(r.overall).cls}-text,var(--text))">${scoreText(r.overall, overallRiskExplanation(r))}</span><span class="stat-sub">${riskBand(r.overall).label}</span></div>
+      <div class="stat-card" style="cursor:default"><span class="stat-label">Clauses captured</span><span class="stat-value">${scoreText(coverage.count, coverage.explanation)}</span><span class="stat-sub">of ${CLAUSE_LIBRARY.length}</span></div>
+      <div class="stat-card" style="cursor:default"><span class="stat-label">Signals flagged</span><span class="stat-value">${scoreText(triggered.length, signalExplanation)}</span><span class="stat-sub">across all dimensions</span></div>
+      <div class="stat-card" style="cursor:default"><span class="stat-label">Notice window</span><span class="stat-value">${scoreText(notice?.daysLeft ?? '-', noticeExplanation)}</span><span class="stat-sub">days to act by</span></div>
     </div>
     <h3 style="font-size:13px;margin:0 0 10px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.06em">Risk by dimension</h3>
     <div class="risk-dim-grid">${RISK_DIMS.map(d => {
@@ -778,14 +929,14 @@ function openContractDetail(id) {
       const b = riskBand(score);
       const action = recommendedAction(d.id, signals);
       return `<div class="risk-dim-card ${b.cls}">
-        <div class="risk-dim-head"><b>${d.label}</b><span class="badge ${b.cls}">${score}</span></div>
+        <div class="risk-dim-head"><b>${d.label}</b><span class="badge ${b.cls}"${scoreAttributes(riskDimensionExplanation(d.label, r.perDim[d.id]))}>${score}</span></div>
         <ul>${signals.length ? signals.map(s => `<li>${escapeHtml(s.reason)}</li>`).join('') : '<li style="color:var(--text-dim)">No signals triggered</li>'}</ul>
         ${action ? `<div class="risk-action"><b>Recommended:</b> ${escapeHtml(action)}</div>` : ''}
       </div>`;
     }).join('')}</div>
     <h3 style="font-size:13px;margin:16px 0 8px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.06em">Clauses on file</h3>
     <div class="clause-grid">${CLAUSE_LIBRARY.map(cl => {
-      const v = c[cl.id === 'renewal' ? 'renewalType' : cl.id === 'notice' ? 'noticeDays' : cl.id === 'term' ? 'termLength' : cl.id === 'priceCap' ? 'priceCapPct' : cl.id];
+      const v = c[contractClauseKey(cl.id)];
       const present = v != null && v !== '';
       return `<div class="clause-card ${present ? '' : 'missing'}">
         <div class="clause-label">${cl.label}${cl.critical ? ' <span class="badge danger" style="margin-left:4px">critical</span>' : ''}</div>
@@ -805,7 +956,8 @@ function renderRiskAnalytics() {
   const ctx = portfolioCtx();
   const rows = state.subscriptions.filter(s => s.contract).map(s => ({ s, r: scoreContract(s, ctx) }));
   if (!rows.length) { host.innerHTML = '<p class="empty">No contracts scored yet. Ingest contracts under Contract terms.</p>'; return; }
-  const overallAvg = Math.round(rows.reduce((s, x) => s + x.r.overall, 0) / rows.length);
+  const riskSum = rows.reduce((sum, x) => sum + x.r.overall, 0);
+  const overallAvg = Math.round(riskSum / rows.length);
   const dimAvg = {}; RISK_DIMS.forEach(d => { dimAvg[d.id] = Math.round(rows.reduce((s, x) => s + x.r.perDim[d.id].score, 0) / rows.length); });
   const byBand = { Critical: 0, High: 0, Medium: 0, Low: 0 };
   rows.forEach(({ r }) => { byBand[riskBand(r.overall).label]++; });
@@ -816,7 +968,7 @@ function renderRiskAnalytics() {
 
   host.innerHTML = `
     <div class="stat-grid">
-      <div class="stat-card"><span class="stat-label">Portfolio risk</span><span class="stat-value">${overallAvg}</span><span class="stat-sub">average across ${rows.length} contracts</span></div>
+      <div class="stat-card"><span class="stat-label">Portfolio risk</span><span class="stat-value">${scoreText(overallAvg, averageScoreExplanation("Portfolio risk", riskSum, rows.length, overallAvg, rows.map(({s, r}) => `${s.name}: ${r.overall}/100`)))}</span><span class="stat-sub">average across ${rows.length} contracts</span></div>
       <div class="stat-card"><span class="stat-label">Critical / High</span><span class="stat-value" style="color:var(--danger-text)">${byBand.Critical + byBand.High}</span><span class="stat-sub">${byBand.Critical} critical · ${byBand.High} high</span></div>
       <div class="stat-card"><span class="stat-label">Annualised exposure</span><span class="stat-value">${formatMoney(exposure)}</span><span class="stat-sub">risk × annual spend</span></div>
       <div class="stat-card"><span class="stat-label">Industry profile</span><span class="stat-value" style="font-size:16px;line-height:1.3">${INDUSTRIES[customerIndustry()].label}</span><span class="stat-sub">weighting applied to clause set</span></div>
@@ -826,7 +978,7 @@ function renderRiskAnalytics() {
         <h2>Risk by dimension</h2>
         <div class="chart">${RISK_DIMS.map(d => {
           const v = dimAvg[d.id]; const b = riskBand(v);
-          return `<div class="chart-row"><span class="chart-label">${d.label}</span><div class="chart-bar"><div class="chart-bar-fill" style="--w:${(v / dimMax * 100).toFixed(1)}%;background:${d.colour}"></div></div><span class="chart-value">${v}</span></div>`;
+          return `<div class="chart-row"><span class="chart-label">${d.label}</span><div class="chart-bar"><div class="chart-bar-fill" style="--w:${(v / dimMax * 100).toFixed(1)}%;background:${d.colour}"></div></div><span class="chart-value">${scoreText(v, averageScoreExplanation(d.label + " average risk", rows.reduce((sum, x) => sum + x.r.perDim[d.id].score, 0), rows.length, v))}</span></div>`;
         }).join('')}</div>
       </div>
       <div class="panel">
@@ -844,7 +996,7 @@ function renderRiskAnalytics() {
           <tbody>${top.map(({ s, r }) => {
             const topSig = Object.values(r.signals).flat().sort((a, b) => b.score - a.score)[0];
             return `<tr><td><b>${escapeHtml(s.name)}</b></td><td>${escapeHtml(s.team || '-')}</td><td class="num">${formatMoney(monthlyCost(s) * 12)}</td>
-              <td class="num"><span class="badge ${riskBand(r.overall).cls}">${r.overall}</span></td>
+              <td class="num"><span class="badge ${riskBand(r.overall).cls}"${scoreAttributes(overallRiskExplanation(r))}>${r.overall}</span></td>
               <td style="color:var(--text-dim);font-size:12.5px">${topSig ? escapeHtml(topSig.reason) : '-'}</td></tr>`;
           }).join('')}</tbody>
         </table></div>
@@ -1154,7 +1306,9 @@ async function bulkContractUpload(files) {
         ocrUsed,
         ...(ingestionReview ? { ingestionReview } : {}),
       };
-      bar.textContent = `✓ ${file.name} → ${sub.name} · ${ex.confidence}% confidence${ocrUsed ? ' · OCR' : ''}`;
+      bar.textContent = `✓ ${file.name} → ${sub.name} · `;
+      bar.insertAdjacentHTML('beforeend', scoreText(ex.confidence + '% confidence', `Clause coverage: round(${Object.values(ex.clauses).filter(Boolean).length} ÷ ${CLAUSE_LIBRARY.length} × 100) = ${ex.confidence}%.`));
+      if (ocrUsed) bar.append(' · OCR');
     } catch (e) {
       bar.textContent = `✗ ${file.name} - ${e.message || e}`;
       bar.style.color = 'var(--danger-text)';

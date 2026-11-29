@@ -142,7 +142,7 @@ function renewalCard({ s, renewal, win, risk, ev, deviations, lane, decision }) 
     </div>
 
     <div class="rc-signals">
-      ${risk ? `<div class="rc-signal risk-cell ${riskBand_.cls}" title="Contract risk ${risk.overall}/100"><b>${risk.overall}</b> risk</div>` : '<div class="rc-signal rc-signal-muted">No contract on file</div>'}
+      ${risk ? `<div class="rc-signal risk-cell ${riskBand_.cls}" ${scoreAttributes(overallRiskExplanation(risk))}><b>${risk.overall}</b> risk</div>` : '<div class="rc-signal rc-signal-muted">No contract on file</div>'}
       ${deviations.length ? `<div class="rc-signal badge danger">${deviations.length} playbook deviation${deviations.length === 1 ? '' : 's'}</div>` : (ev.requiredCount ? '<div class="rc-signal badge ok">Playbook: compliant</div>' : '')}
       ${(() => {
         const cons = consumption(s);
