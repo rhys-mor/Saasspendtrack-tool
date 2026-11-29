@@ -848,7 +848,10 @@ function renderSubscriptions() {
     th.classList.toggle('sorted-desc', k === sortKey && uiSort.dir === 'desc');
   });
 
+  const hasSubscriptions = state.subscriptions.length > 0;
   document.getElementById('empty-state').style.display = rows.length ? 'none' : 'block';
+  document.getElementById('subscriptions-empty-workspace').hidden = hasSubscriptions;
+  document.getElementById('subscriptions-no-matches').hidden = !hasSubscriptions;
   tbody.innerHTML = rows.map(s => {
     const next = nextRenewalISO(s);
     const projected = next && next !== s.renewal;
@@ -2636,6 +2639,14 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('search').addEventListener('input', renderSubscriptions);
   document.getElementById('filter-category').addEventListener('change', renderSubscriptions);
   document.getElementById('filter-status').addEventListener('change', renderSubscriptions);
+  document.getElementById('clear-subscription-filters').addEventListener('click', () => {
+    const search = document.getElementById('search');
+    search.value = '';
+    document.getElementById('filter-category').value = '';
+    document.getElementById('filter-status').value = '';
+    renderSubscriptions();
+    search.focus();
+  });
 
   document.querySelectorAll('.stat-card[data-goto]').forEach(card => {
     card.addEventListener('click', () => {
