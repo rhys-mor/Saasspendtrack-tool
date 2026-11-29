@@ -973,11 +973,12 @@ function classifyContractDocument(text) {
 async function readAdmittedContractUpload(...args) {
   const result = await readContractUpload(...args);
   const decision = classifyContractDocument(result.text);
-  if (decision === 'non_contract') {
-    throw new Error('Skipped: this looks like a non-contract document. Upload an agreement, order form, or amendment.');
-  }
-  if (decision === 'unverified') {
-    throw new Error('Skipped: could not verify this is a contract. Try a clearer copy with the agreement title, parties, and terms.');
+  if (decision !== 'contract') {
+    const error = new Error(decision === 'non_contract'
+      ? 'Skipped: this looks like a non-contract document. Upload an agreement, order form, or amendment.'
+      : 'Skipped: could not verify this is a contract. Try a clearer copy with the agreement title, parties, and terms.');
+    error.code = 'contract_admission';
+    throw error;
   }
   return result;
 }
@@ -1397,6 +1398,11 @@ async function bulkContractUpload(files, targetSubId) {
   if (!status) return;
   const log = (msg) => { const p = document.createElement('div'); p.textContent = msg; p.style.fontSize = '12px'; status.appendChild(p); status.scrollTop = status.scrollHeight; };
   status.innerHTML = '';
+  const alert = document.createElement('p');
+  alert.setAttribute('role', 'alert');
+  alert.style.color = 'var(--danger-text)';
+  status.appendChild(alert);
+  let skipped = 0;
   let changed = false;
   for (const file of files) {
     const bar = document.createElement('div'); bar.textContent = '• ' + file.name + ' - reading…'; status.appendChild(bar);
@@ -1448,11 +1454,15 @@ async function bulkContractUpload(files, targetSubId) {
       bar.insertAdjacentHTML('beforeend', scoreText(ex.confidence + '% confidence', `Clause coverage: round(${Object.values(ex.clauses).filter(Boolean).length} ÷ ${CLAUSE_LIBRARY.length} × 100) = ${ex.confidence}%.`));
       if (ocrUsed) bar.append(' · OCR');
     } catch (e) {
+      if (e.code === 'contract_admission') skipped++;
       bar.textContent = `✗ ${file.name} - ${e.message || e}`;
       bar.style.color = 'var(--danger-text)';
     }
   }
   if (changed) { save(); renderAll(); }
+  if (skipped) alert.textContent = skipped === 1 ? 'One file was skipped because it could not be verified as a contract.'
+    : skipped + ' files were skipped because they could not be verified as contracts.';
+  else alert.remove();
 }
 
 /* Wire up DOM once the page is ready */

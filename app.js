@@ -1744,14 +1744,14 @@ async function readContractFile(file) {
     const { text } = await readAdmittedContractUpload(file);
     return { file, text, error: null };
   } catch (error) {
-    return { file, text: '', error: error.message };
+    return { file, text: '', error: error.message, admissionRejected: error.code === 'contract_admission' };
   }
 }
 
 async function stageContractFiles(files) {
   const results = [];
   for (const file of files) results.push(await readContractFile(file));
-  results.forEach(({ file, text, error }) => {
+  results.forEach(({ file, text, error, admissionRejected }) => {
     const { vendor } = parseFilename(file.name);
     if (error) {
       stagedImports.push({
@@ -1760,6 +1760,7 @@ async function stageContractFiles(files) {
         name: vendor,
         extracted: { renewalType: null, noticePeriod: null, termLength: null, priceCap: null },
         error,
+        admissionRejected,
         textLen: 0,
       });
       return;
@@ -1804,6 +1805,15 @@ function renderImportPreview() {
       <button class="stage-drop" data-drop="${s.id}">remove</button>
     </div>`;
   }).join('');
+  const skipped = stagedImports.filter(s => s.admissionRejected).length;
+  if (skipped) {
+    const alert = document.createElement('p');
+    alert.setAttribute('role', 'alert');
+    alert.style.color = 'var(--danger-text)';
+    box.prepend(alert);
+    alert.textContent = skipped === 1 ? 'One file was skipped because it could not be verified as a contract.'
+      : skipped + ' files were skipped because they could not be verified as contracts.';
+  }
   box.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => {
     stagedImports = stagedImports.filter(s => s.id !== b.dataset.drop);
     renderImportPreview();

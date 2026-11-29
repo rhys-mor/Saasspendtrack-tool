@@ -6451,14 +6451,14 @@ async function readContractFile(file) {
     const { text } = await readAdmittedContractUpload(file);
     return { file, text, error: null };
   } catch (error) {
-    return { file, text: '', error: error.message };
+    return { file, text: '', error: error.message, admissionRejected: error.code === 'contract_admission' };
   }
 }
 
 async function stageContractFiles(files) {
   const results = [];
   for (const file of files) results.push(await readContractFile(file));
-  results.forEach(({ file, text, error }) => {
+  results.forEach(({ file, text, error, admissionRejected }) => {
     const { vendor } = parseFilename(file.name);
     if (error) {
       stagedImports.push({
@@ -6467,6 +6467,7 @@ async function stageContractFiles(files) {
         name: vendor,
         extracted: { renewalType: null, noticePeriod: null, termLength: null, priceCap: null },
         error,
+        admissionRejected,
         textLen: 0,
       });
       return;
@@ -6511,6 +6512,15 @@ function renderImportPreview() {
       <button class="stage-drop" data-drop="${s.id}">remove</button>
     </div>`;
   }).join('');
+  const skipped = stagedImports.filter(s => s.admissionRejected).length;
+  if (skipped) {
+    const alert = document.createElement('p');
+    alert.setAttribute('role', 'alert');
+    alert.style.color = 'var(--danger-text)';
+    box.prepend(alert);
+    alert.textContent = skipped === 1 ? 'One file was skipped because it could not be verified as a contract.'
+      : skipped + ' files were skipped because they could not be verified as contracts.';
+  }
   box.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => {
     stagedImports = stagedImports.filter(s => s.id !== b.dataset.drop);
     renderImportPreview();
@@ -8503,11 +8513,12 @@ function classifyContractDocument(text) {
 async function readAdmittedContractUpload(...args) {
   const result = await readContractUpload(...args);
   const decision = classifyContractDocument(result.text);
-  if (decision === 'non_contract') {
-    throw new Error('Skipped: this looks like a non-contract document. Upload an agreement, order form, or amendment.');
-  }
-  if (decision === 'unverified') {
-    throw new Error('Skipped: could not verify this is a contract. Try a clearer copy with the agreement title, parties, and terms.');
+  if (decision !== 'contract') {
+    const error = new Error(decision === 'non_contract'
+      ? 'Skipped: this looks like a non-contract document. Upload an agreement, order form, or amendment.'
+      : 'Skipped: could not verify this is a contract. Try a clearer copy with the agreement title, parties, and terms.');
+    error.code = 'contract_admission';
+    throw error;
   }
   return result;
 }
@@ -9690,9 +9701,10 @@ async function processSubscriptionContractUpload(f, targetSubId) {
     }
   } catch (err) {
     const er = document.getElementById('extract-results');
-    if (targetSubId) toast('Could not upload the contract: ' + (err.message || String(err)), 'error');
+    if (err.code === 'contract_admission') toast(err.message, 'error');
+    else if (targetSubId) toast('Could not upload the contract: ' + (err.message || String(err)), 'error');
     renderExtract(extractContract(''));
-    if (er) er.innerHTML = `<p class="empty" style="padding:20px 0;font-size:13px">Couldn't process that contract: ${escapeHtml((err && err.message) || String(err))}</p>`;
+    if (er) er.innerHTML = `<p class="empty" role="alert" style="padding:20px 0;font-size:13px">Couldn't process that contract: ${escapeHtml((err && err.message) || String(err))}</p>`;
   } finally {
     clearContractProcessing();
   }
@@ -9703,6 +9715,11 @@ async function bulkContractUpload(files) {
   if (!status) return;
   const log = (msg) => { const p = document.createElement('div'); p.textContent = msg; p.style.fontSize = '12px'; status.appendChild(p); status.scrollTop = status.scrollHeight; };
   status.innerHTML = '';
+  const alert = document.createElement('p');
+  alert.setAttribute('role', 'alert');
+  alert.style.color = 'var(--danger-text)';
+  status.appendChild(alert);
+  let skipped = 0;
   let changed = false;
   for (const file of files) {
     const bar = document.createElement('div'); bar.textContent = '• ' + file.name + ' - reading…'; status.appendChild(bar);
@@ -9728,11 +9745,15 @@ async function bulkContractUpload(files) {
         bar.append(`${pageCount ? ` · ${pageCount} pages read` : ''}${source === 'ai' ? ' · AI' : ''}${ocrUsed ? ' · OCR' : ''}${duplicate === 'name' ? ' · updated existing' : ''}`);
       }
     } catch (e) {
+      if (e.code === 'contract_admission') skipped++;
       bar.textContent = `✗ ${file.name} - ${e.message || e}`;
       bar.style.color = 'var(--danger-text)';
     }
   }
   if (changed) { save(); renderAll(); }
+  if (skipped) alert.textContent = skipped === 1 ? 'One file was skipped because it could not be verified as a contract.'
+    : skipped + ' files were skipped because they could not be verified as contracts.';
+  else alert.remove();
 }
 
 /* Wire up DOM once the page is ready */
