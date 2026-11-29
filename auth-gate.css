@@ -1,3 +1,8 @@
+.sst-oauth-options:not([hidden]) { display: grid; gap: 8px; margin: 16px 0 12px; }
+.sst-oauth-options .sst-btn { margin: 0; border: 1px solid #cbd5e1; }
+.sst-auth-divider:not([hidden]) { margin: 0 0 12px; text-align: center; }
+.sst-oauth-options[hidden], .sst-auth-divider[hidden] { display: none; }
+
 /* Trial gate: login screen, trial banner, expiry lock. */
 .sst-gate {
   position: fixed; inset: 0; z-index: 10000;

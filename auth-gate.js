@@ -36,8 +36,9 @@
     return response.json();
   }
 
-  async function showProviderButtons(gate) {
+  async function showProviderButtons(gate, login) {
     try {
+      if (!login) return;
       var result = await getOAuthJson('providers');
       var options = gate.querySelector('.sst-oauth-options');
       Object.keys(providerNames).forEach(function (provider) {
@@ -48,6 +49,10 @@
         link.textContent = 'Continue with ' + providerNames[provider];
         options.appendChild(link);
       });
+      if (options.children.length) {
+        options.hidden = false;
+        gate.querySelector('.sst-auth-divider').hidden = false;
+      }
     } catch (_) {
       // Email sign-in remains available if provider discovery fails.
     }
@@ -96,17 +101,18 @@
     var gate = el('<div class="sst-gate" id="sst-gate" role="dialog" aria-modal="true" aria-labelledby="sst-login-title"><div class="sst-gate__card">' +
       '<div class="sst-gate__logo">SaaS Spend Track</div>' +
       '<h2 id="sst-login-title">' + (login ? 'Welcome back' : 'Start your free trial') + '</h2>' +
-      '<p>' + (login ? 'Sign in to your SaaS workspace with a secure email link.' : '7 days of full access. No credit card required.') + '</p>' +
+      '<p>' + (login ? 'Choose how to sign in to your workspace.' : '7 days of full access. No credit card required.') + '</p>' +
       (message ? '<div class="sst-gate__msg sst-gate__msg--err" role="alert">' + esc(message) + '</div>' : '') +
+      '<div class="sst-oauth-options" aria-label="Sign-in providers" hidden></div>' +
+      '<p class="sst-auth-divider" hidden>Or sign in with email</p>' +
       '<div id="sst-login-body">' +
       '<input type="email" id="sst-email" placeholder="you@company.com" autocomplete="email" aria-label="Work email" />' +
       '<button class="sst-btn" id="sst-send">Email me a sign-in link</button>' +
       '</div>' +
-      '<div class="sst-oauth-options"></div>' +
       '<div class="sst-gate__foot">' + (login ? 'New here? ' : 'Already have an account? ') + '<button type="button" class="sst-btn sst-btn--ghost" id="sst-switch">' + (login ? 'Start free trial' : 'Log in') + '</button></div>' +
       '</div></div>');
     document.body.appendChild(gate);
-    void showProviderButtons(gate);
+    void showProviderButtons(gate, login);
 
     gate.querySelector('#sst-switch').addEventListener('click', function () { showLogin(null, login ? 'trial' : 'login'); });
     var btn = gate.querySelector('#sst-send');
