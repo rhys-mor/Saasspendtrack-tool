@@ -185,7 +185,7 @@ function onepagerHtml(s) {
     <!-- Footer -->
     <div class="op-footer">
       <span>Whizzlead Solutions OPC Private Limited · HSR Layout, Bengaluru 560102</span>
-      <span>${yearCount} · One-pager v1</span>
+      <span>${yearCount} · Distributor one-pager</span>
     </div>
   `;
 }
