@@ -942,6 +942,46 @@ async function readContractUpload(file, onProgress = () => {}, includePdf = fals
   }
 }
 
+
+// Admission is separate from clause extraction. Missing or conflicting
+// fields can need review even when the source is recognizably a contract.
+function classifyContractDocument(text) {
+  const source = text.normalize('NFKC').trim();
+  const opening = source.split(/\r?\n/).filter(line => line.trim()).slice(0, 14);
+  const nonContract = /^(?:(?:tax|pro forma|commercial)\s+)?(?:invoice|receipt|credit note)(?:\b\s*(?:[#:–-]|no\.|number|\d).*)?$|^(?:[\p{L}\d& /–-]{0,55}\s+)?(?:playbook|case study|product brochure|capabilities overview|capabilities deck|white paper|marketing presentation|meeting minutes)\s*$/iu;
+
+  const title = /^(?:[\p{L}\d& .,'’()-]{1,42}\s+)?(?:master (?:services?|subscription|software|licen[cs]e) agreement|(?:software|saas|subscription|services?|licen[cs]e|data processing|supply|purchase) agreement|order form|purchase order|statement of work|(?:contract |agreement )?amendment|addendum|renewal agreement)(?:\s*(?:[#:–-]|no\.|\d).*)?$/iu;
+  const contractTitle = opening.findIndex(line => title.test(line.trim()));
+  const otherTitle = opening.findIndex(line => nonContract.test(line.trim()));
+  if (otherTitle !== -1 && (contractTitle === -1 || otherTitle < contractTitle)) return 'non_contract';
+  const identified = contractTitle !== -1;
+  const body = source.replace(/\s+/g, ' ');
+  const parties = /\b(?:vendor|customer|supplier|licensee|licensor|provider|client|contracting parties)\s*:\s*[\p{L}\d]/iu.test(body)
+    || /\b(?:agreement|order form|statement of work)\b.{0,120}\b(?:entered into|made|effective)\b.{0,120}\bbetween\b/i.test(body);
+  const obligation = /\b(?:this|the) (?:agreement|order form|statement of work) (?:shall|will|is hereby|automatically renews|is governed)\b|\b(?:either|each) party (?:shall|will|may|must|gives|provides)\b|\b(?:customer|supplier|vendor|provider|licensee|licensor) (?:shall|agrees to|must)\b|\b(?:by signing below|in witness whereof)\b/i.test(body);
+  const duration = /\b(?:effective date|(?:services?|subscription) (?:start|end) date|initial term|contract duration|subscription term|term length|renewal term|(?:start|end) date|\d+\s+days(?:['’])?\s+(?:prior\s+)?written notice)\b/i.test(body);
+  const consideration = /\b(?:net\s+\d{1,3}|(?:fees?|total|contract value)\s*:\s*(?:(?:[A-Z]{3})\s+)?[\d$€£₹]|(?:annual|monthly|subscription|license|licence) fees?|payment terms)\b/i.test(body);
+  const incorporated = /\b(?:amends|supersedes|incorporates|governed by|subject to)\b.{0,100}\b(?:agreement|order form|statement of work|terms)\b/i.test(body);
+
+  if ((identified && (obligation || incorporated || (duration && consideration)))
+      || (parties && ((duration && consideration) || (obligation && (duration || consideration))))) {
+    return 'contract';
+  }
+  return 'unverified';
+}
+
+async function readAdmittedContractUpload(...args) {
+  const result = await readContractUpload(...args);
+  const decision = classifyContractDocument(result.text);
+  if (decision === 'non_contract') {
+    throw new Error('Skipped: this looks like a non-contract document. Upload an agreement, order form, or amendment.');
+  }
+  if (decision === 'unverified') {
+    throw new Error('Skipped: could not verify this is a contract. Try a clearer copy with the agreement title, parties, and terms.');
+  }
+  return result;
+}
+
 /* ---------------------------------------------------------------- RENDER: Contracts v2 */
 function renderContractsV2() {
   const host = document.getElementById('contracts-v2');
@@ -1357,10 +1397,11 @@ async function bulkContractUpload(files, targetSubId) {
   if (!status) return;
   const log = (msg) => { const p = document.createElement('div'); p.textContent = msg; p.style.fontSize = '12px'; status.appendChild(p); status.scrollTop = status.scrollHeight; };
   status.innerHTML = '';
+  let changed = false;
   for (const file of files) {
     const bar = document.createElement('div'); bar.textContent = '• ' + file.name + ' - reading…'; status.appendChild(bar);
     try {
-      const { text, ocrUsed } = await readContractUpload(file, (stage, pct) => { bar.textContent = `• ${file.name} - ${stage} (${pct}%)`; });
+      const { text, ocrUsed } = await readAdmittedContractUpload(file, (stage, pct) => { bar.textContent = `• ${file.name} - ${stage} (${pct}%)`; });
       const ex = deepExtract(text);
       const ingestionReview = assessContractIngestion(text);
       const name = file.name.replace(/\.(pdf|txt|png|jpg|jpeg)$/i, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1402,6 +1443,7 @@ async function bulkContractUpload(files, targetSubId) {
         sourceHash: sourceId,
         ...(ingestionReview ? { ingestionReview } : {}),
       };
+      changed = true;
       bar.textContent = `✓ ${file.name} → ${sub.name} · `;
       bar.insertAdjacentHTML('beforeend', scoreText(ex.confidence + '% confidence', `Clause coverage: round(${Object.values(ex.clauses).filter(Boolean).length} ÷ ${CLAUSE_LIBRARY.length} × 100) = ${ex.confidence}%.`));
       if (ocrUsed) bar.append(' · OCR');
@@ -1410,7 +1452,7 @@ async function bulkContractUpload(files, targetSubId) {
       bar.style.color = 'var(--danger-text)';
     }
   }
-  save(); renderAll();
+  if (changed) { save(); renderAll(); }
 }
 
 /* Wire up DOM once the page is ready */

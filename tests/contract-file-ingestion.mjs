@@ -101,3 +101,23 @@ await assert.rejects(runInNewContext('readContractUpload(file)', context), /Page
 assert.equal(terminated, 2);
 assert.equal(destroyed, 2);
 console.log('PASS: page-aware contract ingestion reads mixed PDFs through the last page and reports unreadable scans');
+
+// A recognizable source is required independently of extraction confidence.
+const admissionCases = [
+  ['RevOps Workspace Playbook\nRecord vendor, department, business owner, cost and renewal date.', 'non_contract'],
+  ['SaaS Spend Track\nTrack software spend and act before renewal deadlines.\nA workspace for Finance, RevOps, Procurement and IT.', 'unverified'],
+  ['Tax Invoice #123\nVendor: Apex\nServices Start Date January 1, 2027\nTotal: $5,000\nPayment terms: Net 30', 'non_contract'],
+  ['Master Subscription Agreement\nInitial term is 12 months. Either party may give written notice to terminate.', 'contract'],
+  ['Vendor: Apex Analytics\nServices Start Date January 1, 2027\nServices End Date December 31, 2027\nTotal: $24,000\nPayment terms: Net 30.', 'contract'],
+  ['Contract Amendment No. 2\nThis amendment supersedes the notice provision in the original agreement.', 'contract'],
+  ['Statement of Work', 'unverified'],
+  ['SKU\nQuantity: 50\nTotal: $800', 'unverified'],
+];
+for (const [documentText, expected] of admissionCases) {
+  context.documentText = documentText;
+  assert.equal(runInNewContext('classifyContractDocument(documentText)', context), expected, documentText);
+}
+const misleadingFilename = { name: 'Signed Agreement.txt', type: 'text/plain',
+  async text() { return 'RevOps Workspace Playbook\nTrack subscription renewals and costs.'; } };
+context.documentFile = misleadingFilename;
+await assert.rejects(runInNewContext('readAdmittedContractUpload(documentFile)', context), /looks like a non-contract/);

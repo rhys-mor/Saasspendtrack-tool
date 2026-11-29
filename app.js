@@ -1741,7 +1741,7 @@ function parseFilename(name) {
 
 async function readContractFile(file) {
   try {
-    const { text } = await readContractUpload(file);
+    const { text } = await readAdmittedContractUpload(file);
     return { file, text, error: null };
   } catch (error) {
     return { file, text: '', error: error.message };
@@ -1785,7 +1785,7 @@ function renderImportPreview() {
     return;
   }
   box.hidden = false;
-  confirmBtn.disabled = false;
+  confirmBtn.disabled = !stagedImports.some(s => !s.error);
   box.innerHTML = stagedImports.map(s => {
     let detected;
     if (s.error) {
@@ -1812,6 +1812,7 @@ function renderImportPreview() {
 
 function confirmImport() {
   if (!stagedImports.length) return;
+  let n = 0;
   stagedImports.forEach(s => {
     if (s.error) return;
     // Skip duplicates by name
@@ -1838,8 +1839,12 @@ function confirmImport() {
       active: true,
       contract,
     });
+    n++;
   });
-  const n = stagedImports.length;
+  if (!n) {
+    alert('No new contracts were imported.');
+    return;
+  }
   stagedImports = [];
   save();
   renderAll();
@@ -2611,7 +2616,7 @@ document.addEventListener('DOMContentLoaded', () => {
     e.target.value = '';
     const textarea = document.getElementById('contract-text');
     try {
-      const { text } = await readContractUpload(f, stage => { textarea.value = `${stage}…`; });
+      const { text } = await readAdmittedContractUpload(f, stage => { textarea.value = `${stage}…`; });
       textarea.value = text;
       renderExtract(extractContract(text));
     } catch (err) {
