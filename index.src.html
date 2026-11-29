@@ -245,7 +245,13 @@
         </thead>
         <tbody id="sub-tbody"></tbody>
       </table>
-      <p id="empty-state" class="empty">No subscriptions yet. Click <b>+ Add subscription</b> to get started.</p>
+      <div id="empty-state" class="empty" aria-live="polite">
+        <p id="subscriptions-empty-workspace">No subscriptions yet. Click <b>+ Add subscription</b> to get started.</p>
+        <div id="subscriptions-no-matches" hidden>
+          <p>No subscriptions match your search or filters.</p>
+          <button type="button" class="icon-btn" id="clear-subscription-filters">Clear filters</button>
+        </div>
+      </div>
     </div>
   </section>
 

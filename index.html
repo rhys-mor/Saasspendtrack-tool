@@ -3005,7 +3005,13 @@ body:has(.ob-checklist) .ob-help { bottom: calc(20px + 68px); }
         </thead>
         <tbody id="sub-tbody"></tbody>
       </table>
-      <p id="empty-state" class="empty">No subscriptions yet. Click <b>+ Add subscription</b> to get started.</p>
+      <div id="empty-state" class="empty" aria-live="polite">
+        <p id="subscriptions-empty-workspace">No subscriptions yet. Click <b>+ Add subscription</b> to get started.</p>
+        <div id="subscriptions-no-matches" hidden>
+          <p>No subscriptions match your search or filters.</p>
+          <button type="button" class="icon-btn" id="clear-subscription-filters">Clear filters</button>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -5339,7 +5345,10 @@ function renderSubscriptions() {
     th.classList.toggle('sorted-desc', k === sortKey && uiSort.dir === 'desc');
   });
 
+  const hasSubscriptions = state.subscriptions.length > 0;
   document.getElementById('empty-state').style.display = rows.length ? 'none' : 'block';
+  document.getElementById('subscriptions-empty-workspace').hidden = hasSubscriptions;
+  document.getElementById('subscriptions-no-matches').hidden = !hasSubscriptions;
   tbody.innerHTML = rows.map(s => {
     const next = nextRenewalISO(s);
     const projected = next && next !== s.renewal;
@@ -7333,6 +7342,14 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('search').addEventListener('input', renderSubscriptions);
   document.getElementById('filter-category').addEventListener('change', renderSubscriptions);
   document.getElementById('filter-status').addEventListener('change', renderSubscriptions);
+  document.getElementById('clear-subscription-filters').addEventListener('click', () => {
+    const search = document.getElementById('search');
+    search.value = '';
+    document.getElementById('filter-category').value = '';
+    document.getElementById('filter-status').value = '';
+    renderSubscriptions();
+    search.focus();
+  });
 
   document.querySelectorAll('.stat-card[data-goto]').forEach(card => {
     card.addEventListener('click', () => {
