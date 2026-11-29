@@ -101,3 +101,27 @@ assert.equal(summarizeEmailHealth([{provider:'zeptomail',outcome:'accepted',coun
 for(const row of [{provider:'private@example.com',outcome:'accepted',count:1},{provider:'resend',outcome:'secret',count:1},{provider:'resend',outcome:'accepted',count:-1},{provider:'resend',outcome:'accepted',count:1.5}]) assert.throws(()=>summarizeEmailHealth([row]));
 assert.throws(()=>summarizeEmailHealth(Array(101).fill({provider:'resend',outcome:'accepted',count:1})));
 assert.throws(()=>summarizeEmailHealth([{provider:'resend',outcome:'accepted',count:Number.MAX_SAFE_INTEGER},{provider:'resend',outcome:'timeout',count:1}]));
+
+const { onRequestGet: v2Demo } = await import('../functions/owner/v2.js');
+for (const [cookie, bindings, status] of [
+  ['', env(owner), 302],
+  ['sst_session=invalid', env(owner), 302],
+  ['sst_session='+validToken, env(customer), 403],
+  ['sst_session='+validToken, env(owner, ''), 403],
+  ['sst_session='+validToken, env(owner), 200],
+]) {
+  const request = new Request('https://app.saasspendtrack.com/owner/v2', { headers: { cookie } });
+  const response = await v2Demo({ request, env: bindings });
+  assert.equal(response.status, status);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  const body = await response.text();
+  if (status === 302) assert.equal(response.headers.get('location'), '/?mode=login');
+  if (status === 200) {
+    assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+    assert.match(body, /https:\/\/saasspendtrack-owner-v2\.pages\.dev\/financial-intelligence\.html/);
+    assert.match(body, /https:\/\/saasspendtrack-owner-v2\.pages\.dev\/renewal-ai-analytics\.html/);
+  } else assert.doesNotMatch(body, /saasspendtrack-owner-v2\.pages\.dev/);
+}
+assert.match(html, /id="sst-v2-demo" href="\/owner\/v2" target="_blank" rel="noopener noreferrer" hidden/);
+assert.match(html, /querySelector\('#sst-v2-demo'\)\.hidden = me\.platformOwner !== true/);
+console.log('Platform owner V2 demo authorization and launch targets passed');
