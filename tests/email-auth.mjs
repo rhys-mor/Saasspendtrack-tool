@@ -134,7 +134,7 @@ for (const file of ['auth-gate.js', 'index.html', 'admin.html']) {
   for (const response of [{ ok: true, body: { ok: true, emailed: true } }, { ok: true, body: { ok: true, emailed: false } }, { ok: false, body: { error: 'rate_limited' } }, null]) {
     const body = { innerHTML: '' };
     const btn = { disabled: true, textContent: 'Sending…' };
-    const context = { btn, email: 'tester@example.com', esc: s => s, gate: { querySelector: () => body }, document: { getElementById: () => body }, fetch: async () => { if (!response) throw new Error('offline'); return { ok: response.ok, json: async () => response.body }; } };
+    const context = { btn, email: 'tester@example.com', v2Destination: null, v2Section: null, esc: s => s, gate: { querySelector: () => body }, document: { getElementById: () => body }, fetch: async () => { if (!response) throw new Error('offline'); return { ok: response.ok, json: async () => response.body }; } };
     await vm.runInNewContext(source.slice(start, end), context);
     if (response?.body.emailed) assert.match(body.innerHTML, /Check your inbox/);
     else { assert.equal(body.innerHTML, ''); assert.equal(btn.disabled, false); assert.match(btn.textContent, /failed/i); }

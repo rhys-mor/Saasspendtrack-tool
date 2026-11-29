@@ -1,4 +1,5 @@
 import { requirePlatformOwner } from './_shared/platform-owner.js';
+import { establishOwnerPreviewSession } from './_shared/owner-preview-access.js';
 import { isOwnerPreview, ownerPreviewSection } from './_shared/owner-preview.js';
 
 const V2_PATH = /^\/(?:financial-[a-z-]+(?:\.(?:html|css|js))?|renewal-ai-[a-z-]+(?:\.(?:html|css|js))?|api\/(?:financial|decisions|technology-graph)(?:\/.*)?|api\/renewals\/ai-[a-z0-9-]+)\/?$/;
@@ -26,19 +27,39 @@ export async function onRequest({ request, env, next }) {
   if (!isOwnerPreview(request, env)) {
     return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   }
-  const gate = await requirePlatformOwner(request, env);
   const section = ownerPreviewSection(path);
-  if (gate.response?.status === 401 && section && (method === 'GET' || method === 'HEAD')) {
-    return new Response(null, {
-      status: 302,
-      headers: { Location: '/?mode=login&v2=' + section, 'Cache-Control': 'private, no-store', Vary: 'Cookie' },
-    });
+  const pageRead = section && (method === 'GET' || method === 'HEAD');
+  let cookie;
+  try {
+    const gate = await requirePlatformOwner(request, env);
+    if (gate.response?.status === 401 && pageRead) {
+      cookie = await establishOwnerPreviewSession(request, env);
+    }
+    if (gate.response && !cookie) return pageRead ? accessDenied() : gate.response;
+  } catch (error) {
+    if (!pageRead) throw error;
+    return accessDenied();
   }
-  if (gate.response) return gate.response;
 
   const response = await next();
   const privateResponse = new Response(response.body, response);
   privateResponse.headers.set('Cache-Control', 'private, no-store, max-age=0');
   privateResponse.headers.append('Vary', 'Cookie');
+  if (cookie) privateResponse.headers.append('Set-Cookie', cookie);
   return privateResponse;
+}
+
+function accessDenied() {
+  return new Response(
+    '<!doctype html><html lang="en"><meta charset="utf-8"><title>Owner preview access denied</title>' +
+      '<h1>Owner preview access denied</h1><p>Open this page using the owner’s Cloudflare Access account.</p></html>',
+    {
+      status: 403,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'private, no-store',
+        Vary: 'Cookie, Cf-Access-Jwt-Assertion',
+      },
+    },
+  );
 }
